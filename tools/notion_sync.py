@@ -165,14 +165,13 @@ def block_to_md(b):
                 print(f"  ! image download failed: {e}", file=sys.stderr)
         lines.append(f"![{alt}]({src})")
     elif t == "file":
+        # The site has no file library: a paper PDF belongs in the paper link,
+        # not as a /papers/*.pdf attachment on the page. Only an external URL
+        # that is already public is kept, everything else is dropped.
         src = v.get("file", {}).get("url") or (v.get("external", {}).get("url") or "")
         name = os.path.basename(v.get("name") or urllib.parse.urlparse(src).path) or "paper.pdf"
-        if src.startswith("https://prod-files-secure") or "notion.so" in urllib.parse.urlparse(src).netloc:
-            try:
-                src = download_to(src, name, PAPERS, "/papers")
-            except Exception as e:
-                print(f"  ! file download failed: {e}", file=sys.stderr)
-        lines.append(f"[{name}]({src})")
+        if not src.startswith("https://prod-files-secure") and "notion.so" not in urllib.parse.urlparse(src).netloc:
+            lines.append(f"[{name}]({src})")
     elif t == "bookmark" or t == "link_preview":
         lines.append(v.get("url", ""))
     elif t == "child_page":
