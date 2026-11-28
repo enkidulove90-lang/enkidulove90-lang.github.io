@@ -13,21 +13,21 @@ from mineru_adapter import FigureAsset, ParsedPaper
 from paper_identity import canWriteSafely, detectIdentity, identityKey
 
 
+#: Site spec 2026-11-28: five numbered sections. A heading may append a short
+#: 总结 after "：", so only the prefix is matched. Sub-sections have no fixed
+#: wording — a paper without ablation omits that 3.x instead of printing a stub.
 REQUIRED_SECTIONS = (
-    "## 研究问题",
-    "## 方法：核心思路与整体框架",
-    "## 创新点",
-    "## 实验：数据、基线与结果",
-    "### 数据集与设置",
-    "### Benchmark 与结果",
-    "### 消融实验",
-    "## 总结",
-    "## References",
+    "## 1 研究背景与问题",
+    "## 2 方法",
+    "## 3 实验",
+    "## 4 论文总结",
+    "## 5 References",
 )
 LEAK_MARKERS = ("本课题", "我们的实验", "我们的方法", "MMEACR", "E14", "E15", "MIG", "syn 专家")
 PERCENTAGE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?%")
 GITHUB = re.compile(r"https?://github\.com/[\w.-]+/[\w.-]+", re.I)
 HEADING = re.compile(r"(?m)^#{2,3}\s+(.+?)\s*$")
+FIGURE_LINE_ITER = re.compile(r"(?m)^!\[([^\]]*)\]\((/images/[^)]+)\)\s*$")
 
 
 @dataclass(frozen=True)
@@ -264,24 +264,24 @@ def build_article(
             _frontmatter(title, record.arxiv_id, _first_sentence(intro)),
             "> " + " · ".join(resource_parts),
             intro,
-            "## 研究问题",
+            "## 1 研究背景与问题",
             intro,
-            "## 方法：核心思路与整体框架",
+            "## 2 方法：核心思路与整体框架",
             method,
             "\n\n".join(method_figures),
-            "## 创新点",
+            # 创新点并入方法末尾：五段式不再单列该节。
             innovation,
-            "## 实验：数据、基线与结果",
-            "### 数据集与设置",
+            "## 3 实验：数据、基线与结果",
+            "### 3.1 数据集与 Benchmark",
             dataset,
-            "### Benchmark 与结果",
+            "### 3.2 实验方法",
             benchmark,
             "\n\n".join(result_figures),
-            "### 消融实验",
+            "### 3.3 实验指标与参数设置",
             ablation,
-            "## 总结",
+            "## 4 论文总结",
             conclusion,
-            "## References",
+            "## 5 References",
             f"- {english_title}：[arXiv {record.arxiv_id}]({paper_link})",
             "\n".join(reference_links),
         ]
@@ -374,8 +374,14 @@ def check_article(draft: ArticleDraft, *, stage: str = "publish") -> tuple[list[
         # (hash present) must carry a human visual-review record before publish.
         if getattr(figure, "manifest_sha256", "") and not getattr(figure, "visual_review", ""):
             present(f"unreviewed figure: {figure.path.name} (manifest hash present, no visual review)")
-    if draft.figures and "图示解释：" not in draft.markdown:
-        present("missing figure explanation")
+    # Every image must be followed by a real reading aid. The old rule looked for
+    # the literal "图示解释：" prefix; the site now writes a natural description,
+    # so the check is "there is a substantive paragraph right after the image".
+    for image in FIGURE_LINE_ITER.finditer(draft.markdown):
+        following = draft.markdown[image.end():].lstrip("\n")
+        first_paragraph = following.split("\n\n", 1)[0].strip()
+        if len(first_paragraph) < 20:
+            present(f"figure without explanation: {image.group(2)}")
     return errors, warnings
 
 

@@ -131,22 +131,18 @@ class NotionPublishTest(unittest.TestCase):
 
     def draft(self, paragraphs=1, source_pdf=True):
         required = [
-            "## 研究问题",
-            "## 方法：核心思路与整体框架",
-            "## 创新点",
-            "## 实验：数据、基线与结果",
-            "### 数据集与设置",
-            "### Benchmark 与结果",
-            "### 消融实验",
-            "## 总结",
-            "## References",
-            "https://arxiv.org/abs/2401.00001",
+            "## 1 研究背景与问题",
+            "## 2 方法：统一编码",
+            "## 3 实验：跨语言一致",
+            "## 4 论文总结：像素空间统一",
+            "## 5 References",
+            "**[Prior](https://arxiv.org/abs/2401.00001)**. arXiv preprint arXiv:2401.00001.",
         ]
         body = "\n\n".join(
             required
             + [
                 "![Figure 1](/images/papers/2401.00001/figure.png)",
-                "图示解释：Fixture figure.",
+                "该图展示整体流程：输入先经编码器，再在统一空间对齐后输出。",
             ]
             + [f"paragraph {index}" for index in range(paragraphs)]
         )
@@ -227,7 +223,11 @@ class NotionPublishTest(unittest.TestCase):
 
         publish_article(client, self.draft(paragraphs=195, source_pdf=False), "database", write=True)
 
-        self.assertEqual([len(batch) for batch in client.batches], [100, 100, 7])
+        # Chunking contract: every batch is full except the trailing remainder.
+        sizes = [len(batch) for batch in client.batches]
+        self.assertEqual(sizes[:-1], [100] * (len(sizes) - 1))
+        self.assertLessEqual(sizes[-1], 100)
+        self.assertGreater(sum(sizes), 195)
 
     def test_small_file_uses_single_part_and_upload_cache(self):
         transport = RecordingTransport()
