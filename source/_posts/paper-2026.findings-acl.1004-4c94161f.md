@@ -1,6 +1,6 @@
 ---
 
-title: "S2ST-Omni: Hierarchical Language-Aware SpeechLLM Adaptation for Multilingual Speech-to-Speech Translation"
+title: "S2ST-Omni：混合适配器桥接 Whisper 与 Qwen3，做多语种语音到语音翻译"
 
 date: "2026-11-28"
 
