@@ -26,7 +26,7 @@ slug: agentic-recsys-autonomy-roadmap
 
 ---
 
-## 一、先定刻度：Level-of-Autonomy（LoA）
+## 先定刻度：Level-of-Autonomy（LoA）
 
 ![推荐系统的自主性频谱：从被动排序器（L0）到多智能体编排（L5），L6 是概念性的"智能体社会"](/images/dbd7da70eda128840b762d8d3dcd7930.png)
 
@@ -44,7 +44,7 @@ slug: agentic-recsys-autonomy-roadmap
 
 ---
 
-## 二、三代范式：一张表看清变化
+## 三代范式：一张表看清变化
 
 论文开篇就给了一张对比表，把三代推荐系统的差异拆到 8 个维度：
 
@@ -64,7 +64,7 @@ slug: agentic-recsys-autonomy-roadmap
 
 ---
 
-## 三、三种角色 × 自主性等级：两轴定位
+## 三种角色 × 自主性等级：两轴定位
 
 ![智能体推荐系统的三种范式：agent 作为辅助者、作为推荐器、作为模拟器](/images/ba7934cb8335cfd580af15ac8ffa76fa.png)
 
@@ -118,7 +118,7 @@ slug: agentic-recsys-autonomy-roadmap
 
 ---
 
-## 四、评测：这是全篇最"难做"的一节
+## 评测：这是全篇最"难做"的一节
 
 论文专门用一节讨论评测，并明确指出**传统指标评不了智能体系统**。它把评测对象分成五层：
 
@@ -136,7 +136,7 @@ slug: agentic-recsys-autonomy-roadmap
 
 ---
 
-## 五、开放挑战
+## 开放挑战
 
 论文从三个视角列挑战：
 
@@ -150,7 +150,7 @@ slug: agentic-recsys-autonomy-roadmap
 
 ---
 
-## 总结
+## 论文总结
 
 这份路线图的贡献不在新方法，而在**一把尺子和一张地图**：LoA 刻度解决"怎么衡量智能体程度"，两轴分类（角色 × 自主性）解决"我的工作落在哪里"。
 

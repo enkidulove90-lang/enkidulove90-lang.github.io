@@ -163,7 +163,7 @@ test('OpticalRec section headings use names without Chinese numeric prefixes', (
   assert.match(article, /^## 研究背景与问题$/m);
   assert.match(article, /^## 方法$/m);
   assert.match(article, /^## 实验$/m);
-  assert.match(article, /^## 总结$/m);
+  assert.match(article, /^## 论文总结$/m);
   assert.doesNotMatch(article, /^##\s+[一二三四]、/m);
 });
 

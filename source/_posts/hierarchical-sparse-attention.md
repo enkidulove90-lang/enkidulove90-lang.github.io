@@ -24,7 +24,7 @@ slug: hierarchical-sparse-attention
 
 长文 + 方法创新
 
-## 研究背景与问题定义
+## 研究背景与问题
 
 - **任务类型**: 序列推荐 / 长上下文语言建模
 

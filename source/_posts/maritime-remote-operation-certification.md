@@ -24,7 +24,7 @@ slug: maritime-remote-operation-certification
 
 概念论文 + 应用系统创新
 
-## 研究背景与问题定义
+## 研究背景与问题
 
 - **任务类型**: 安全工程/风险评估（非传统推荐任务）
 

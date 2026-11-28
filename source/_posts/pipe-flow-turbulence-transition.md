@@ -24,7 +24,7 @@ slug: pipe-flow-turbulence-transition
 
 长文 + 理论创新
 
-## 研究背景与问题定义
+## 研究背景与问题
 
 - **任务类型**: 概率估计（湍流转变概率）
 

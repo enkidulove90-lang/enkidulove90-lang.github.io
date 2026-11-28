@@ -28,7 +28,7 @@ slug: trirec-tri-party-agent-recommendation
 
 ---
 
-## 一、问题形式化：三个利益方要同时满足
+## 问题形式化：三个利益方要同时满足
 
 论文先把"多利益相关方效用"形式化，明确每一方在意什么：
 
@@ -43,7 +43,7 @@ slug: trirec-tri-party-agent-recommendation
 
 ---
 
-## 二、方法：两阶段
+## 方法：两阶段
 
 ### 阶段 1：生成式个性化自我推广（创作者侧）
 
@@ -59,7 +59,7 @@ slug: trirec-tri-party-agent-recommendation
 
 ---
 
-## 三、实验
+## 实验
 
 ### 数据集
 
@@ -125,7 +125,7 @@ slug: trirec-tri-party-agent-recommendation
 
 ---
 
-## 四、总结与局限
+## 总结与局限
 
 TriRec 的核心主张是：**推荐的目标函数应该显式包含多个利益方，而不是隐含地假设"服务好用户就等于服务好生态"。**
 

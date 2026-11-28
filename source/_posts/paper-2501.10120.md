@@ -28,7 +28,7 @@ PaSa正是为了模拟这一完整过程而提出的LLM智能体。它由两个�
 
 PaSa的部署条件并不苛刻：基于7B参数的Qwen2.5模型，在8张NVIDIA H100 GPU上即可完成训练。搜索工具通过Google API并限定site:[arxiv.org](http://arxiv.org/)和发布时间，论文全文通过ar5iv获取并解析。这些工程选择使得PaSa在有限资源下仍能实现强大的搜索能力。
 
-## 一、方法：双智能体协作与会话级PPO
+## 方法：双智能体协作与会话级PPO
 
 PaSa的核心是一个双智能体架构，如图1所示。Crawler和Selector各司其职，Crawler负责广泛收集，Selector负责精准判断。
 
@@ -56,7 +56,7 @@ Crawler的训练分两阶段：先通过模仿学习初始化策略，再使用�
 
 Selector接收查询和论文（标题与摘要），输出一个决策token（True/False）和一段推理依据。决策token放在推理之前，使得Selector可以作为单token奖励模型用于Crawler训练，同时决策token的概率可用于排序搜索结果。Selector通过模仿学习训练，数据由GPT-4o生成并经过筛选。
 
-## 二、实验：合成与真实基准上的全面评估
+## 实验：合成与真实基准上的全面评估
 
 实验在AutoScholarQuery测试集和RealScholarQuery上进行，基线包括Google、Google Scholar、Google with GPT-4o（用GPT-4o改写查询）、ChatGPT（搜索增强的GPT-4o）、GPT-o1以及PaSa-GPT-4o（用提示实现PaSa）。评估指标包括Recall@20/50/100（针对排序基线）和精确率、召回率（针对非排序基线），以及Crawler召回率（目标论文被Crawler收集的比例）。
 
@@ -126,7 +126,7 @@ Selector接收查询和论文（标题与摘要），输出一个决策token（T
 
 表6展示了Selector在200个查询-论文对上的评估结果。PaSa-7b-Selector的F1为0.85，精确率0.95，召回率0.78，超过GPT-4o（F1 0.80）和Qwen-2.5-7b（F1 0.55）。将推理放在决策之前（Reason First）性能略降至F1 0.84，说明决策token前置的设计在保持性能的同时提升了训练效率。
 
-## 三、总结
+## 论文总结
 
 PaSa通过双智能体架构和会话级PPO训练，将学术搜索分解为召回与精选两个阶段，在合成数据和真实基准上均显著超越Google、ChatGPT等强基线。其核心机制在于：Crawler利用[Search]和[Expand]动作自主导航引用网络，最大化召回；Selector作为精确筛选器和辅助奖励模型，缓解稀疏奖励；会话级PPO则解决了长轨迹训练难题。实验证据表明，7B参数的PaSa在RealScholarQuery上召回率比PaSa-GPT-4o提升30.36%，验证了强化学习训练的有效性。
 

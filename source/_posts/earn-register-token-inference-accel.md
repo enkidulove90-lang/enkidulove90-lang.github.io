@@ -28,11 +28,11 @@ EARN 的差别在于：**它不是想办法"丢"，而是先训练模型学会"�
 
 ---
 
-## 一、方法：register tokens + 在第 k 层丢掉原文
+## 方法：register tokens + 在第 k 层丢掉原文
 
 ![EARN 整体结构：训练时 prefix/suffix register 可训练，推理时在第 k 层之后移除 prompt tokens](/images/932af607186823c260ba5fb092849996.png)
 
-### 1. 两个 register
+### 两个 register
 
 EARN 在输入序列两端各插一组**可学习的虚拟 token**：
 
@@ -46,7 +46,7 @@ X = [ R_prefix ; Prompt ; R_suffix ]
 
 关键在于这两个 register 是**训练出来的**，不是人为规则。模型在训练过程中被迫学会"把 prompt 里的信息写进 register"，因为它知道后面会看不到 prompt 原文。
 
-### 2. 分层处理：前 k 层看全文，之后只看 register
+### 分层处理：前 k 层看全文，之后只看 register
 
 这是整个方法的核心机制：
 
@@ -62,7 +62,7 @@ X = [ R_prefix ; Prompt ; R_suffix ]
 
 推荐任务和自然语言任务的注意力模式并不相同，这也解释了为什么直接照搬 NLP 的 KV 压缩方法在推荐上会失效——**它们按语言任务的注意力分布做剪枝，剪掉的恰好是推荐任务真正依赖的部分**。
 
-### 3. 收益的量化
+### 收益的量化
 
 论文给出 KV Cache 的压缩比：
 
@@ -76,7 +76,7 @@ X = [ R_prefix ; Prompt ; R_suffix ]
 
 ---
 
-## 二、实验：加速的同时精度反而更高
+## 实验：加速的同时精度反而更高
 
 ### 主结果：所有压缩方法里只有 EARN 涨点
 
@@ -138,7 +138,7 @@ Beauty 数据集 + Llama 主干：
 
 ---
 
-## 三、总结
+## 论文总结
 
 EARN 给"LLM 推荐太慢"这个问题提供了一个与其他压缩路线不同的答案：
 
