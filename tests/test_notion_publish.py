@@ -131,11 +131,11 @@ class NotionPublishTest(unittest.TestCase):
 
     def draft(self, paragraphs=1, source_pdf=True):
         required = [
-            "## 1 研究背景与问题",
-            "## 2 方法：统一编码",
-            "## 3 实验：跨语言一致",
-            "## 4 论文总结：像素空间统一",
-            "## 5 References",
+            "## 研究背景与问题",
+            "## 方法：统一编码",
+            "## 实验：跨语言一致",
+            "## 论文总结：像素空间统一",
+            "## References",
             "**[Prior](https://arxiv.org/abs/2401.00001)**. arXiv preprint arXiv:2401.00001.",
         ]
         body = "\n\n".join(

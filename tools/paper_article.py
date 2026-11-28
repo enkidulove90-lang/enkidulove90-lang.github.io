@@ -17,11 +17,11 @@ from paper_identity import canWriteSafely, detectIdentity, identityKey
 #: 总结 after "：", so only the prefix is matched. Sub-sections have no fixed
 #: wording — a paper without ablation omits that 3.x instead of printing a stub.
 REQUIRED_SECTIONS = (
-    "## 1 研究背景与问题",
-    "## 2 方法",
-    "## 3 实验",
-    "## 4 论文总结",
-    "## 5 References",
+    "## 研究背景与问题",
+    "## 方法",
+    "## 实验",
+    "## 论文总结",
+    "## References",
 )
 LEAK_MARKERS = ("本课题", "我们的实验", "我们的方法", "MMEACR", "E14", "E15", "MIG", "syn 专家")
 PERCENTAGE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?%")
@@ -264,24 +264,24 @@ def build_article(
             _frontmatter(title, record.arxiv_id, _first_sentence(intro)),
             "> " + " · ".join(resource_parts),
             intro,
-            "## 1 研究背景与问题",
+            "## 研究背景与问题",
             intro,
-            "## 2 方法：核心思路与整体框架",
+            "## 方法：核心思路与整体框架",
             method,
             "\n\n".join(method_figures),
             # 创新点并入方法末尾：五段式不再单列该节。
             innovation,
-            "## 3 实验：数据、基线与结果",
-            "### 3.1 数据集与 Benchmark",
+            "## 实验：数据、基线与结果",
+            "### 数据集与 Benchmark",
             dataset,
-            "### 3.2 实验方法",
+            "### 实验方法",
             benchmark,
             "\n\n".join(result_figures),
-            "### 3.3 实验指标与参数设置",
+            "### 实验指标与参数设置",
             ablation,
-            "## 4 论文总结",
+            "## 论文总结",
             conclusion,
-            "## 5 References",
+            "## References",
             f"- {english_title}：[arXiv {record.arxiv_id}]({paper_link})",
             "\n".join(reference_links),
         ]

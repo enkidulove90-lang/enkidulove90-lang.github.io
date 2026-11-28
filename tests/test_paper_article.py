@@ -81,14 +81,14 @@ class PaperArticleTest(unittest.TestCase):
         draft = build_article(self.record, self.parsed, self.summary)
 
         for heading in (
-            "## 1 研究背景与问题",
-            "## 2 方法：核心思路与整体框架",
-            "## 3 实验：数据、基线与结果",
-            "### 3.1 数据集与 Benchmark",
-            "### 3.2 实验方法",
-            "### 3.3 实验指标与参数设置",
-            "## 4 论文总结",
-            "## 5 References",
+            "## 研究背景与问题",
+            "## 方法：核心思路与整体框架",
+            "## 实验：数据、基线与结果",
+            "### 数据集与 Benchmark",
+            "### 实验方法",
+            "### 实验指标与参数设置",
+            "## 论文总结",
+            "## References",
         ):
             self.assertIn(heading, draft.markdown)
         self.assertIn('title: "中文标题"', draft.markdown)
@@ -147,9 +147,9 @@ class PaperArticleTest(unittest.TestCase):
 
     def test_incomplete_draft_is_blocked(self):
         draft = build_article(self.record, self.parsed, self.summary)
-        changed = replace(draft, markdown=draft.markdown.replace("## 4 论文总结", "## 其他"))
+        changed = replace(draft, markdown=draft.markdown.replace("## 论文总结", "## 其他"))
 
-        self.assertIn("missing section: ## 4 论文总结", validate_article(changed))
+        self.assertIn("missing section: ## 论文总结", validate_article(changed))
 
     def test_chinese_summary_wins_over_english_mineru_sections(self):
         summary_without_conclusion = self.root / "summary-without-conclusion.md"

@@ -113,7 +113,7 @@ class PaperPipelineTest(unittest.TestCase):
 
         self.assertEqual(report["selected_count"], 1)
         self.assertEqual(report["items"][0]["action"], "materialized")
-        self.assertIn("## 1 研究背景与问题", post.read_text(encoding="utf-8"))
+        self.assertIn("## 研究背景与问题", post.read_text(encoding="utf-8"))
 
     def test_notion_file_block_becomes_pdf_link(self):
         block = {
