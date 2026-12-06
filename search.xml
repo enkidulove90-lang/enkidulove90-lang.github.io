@@ -213,6 +213,62 @@
       </tags>
   </entry>
   <entry>
+    <title>专家该建模模态组合而不是单个模态：CAMMSR 的品类引导 MoE</title>
+    <url>/article/cammsr-category-guided-moe-seqrec/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2603.04320">arXiv 2603.04320</a></p>
+</blockquote>
+<p>序列推荐里的多模态融合，主流做法是”每个模态各自编码 → 再按权重加权求和”。CAMMSR 指出这套流程漏掉了一件事：<strong>模态之间是有协同关系的</strong>——图和文放在一起才说明一个商品是什么，分开编码再相加就把这层关系丢掉了。而且用户对模态的关注是<strong>动态、且和品类相关</strong>的：买手机时看参数（文本），买衣服时看款式（图片）。</p>
+<h2 id="整体设计"><a href="#整体设计" class="headerlink" title="整体设计"></a>整体设计</h2><p>CAMMSR 把”品类（category）”当作调制模态权重的上下文信号，用一套品类引导的注意力混合专家做融合。</p>
+<p><img src="/images/8d1e174e72f58eb110b67605844cdecb.png" alt="CAMMSR 整体框架"></p>
+<p><em>框架左侧是流程说明、右侧逐组件展开，共四块：①物品表示初始化——ID、文本、图像三路分别编码；②品类引导的注意力混合专家（核心）：门控网络根据物品的品类决定各专家的权重，而每个专家不是作用在单个模态上，而是作用在多个模态拼接后的特征上——这是它和”先分开加权”最本质的区别；③用户兴趣学习——把各模态的行为序列各自送进 Transformer 编码器，建模兴趣演化；④模态交换对比学习——构造”交换了模态的序列”作为增强视图做对齐。</em></p>
+<h2 id="机制一：为什么专家要作用在”拼接后”的特征上"><a href="#机制一：为什么专家要作用在”拼接后”的特征上" class="headerlink" title="机制一：为什么专家要作用在”拼接后”的特征上"></a>机制一：为什么专家要作用在”拼接后”的特征上</h2><p>融合模块的形式是：</p>
+<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">ê_&#123;i_m&#125; = Σ_k  g_k^m · Expert_k( Con(e_&#123;i_id&#125;, e_&#123;i_text&#125;, e_&#123;i_image&#125;) )</span><br></pre></td></tr></table></figure>
+
+<p>两个细节值得注意：</p>
+<ul>
+<li><p><strong>输入是拼接</strong>：专家的输入是多模态拼接而非单模态特征，所以专家学的是”模态组合在一起时的模式”，天然覆盖了协同效应；门控再按品类决定”现在该让哪些专家说话”。</p>
+</li>
+<li><p><strong>门控由品类引导</strong>：<code>g_k^m</code> 不是纯输入驱动的，而是带品类条件——同一个视觉相似的物品，在不同品类下会被路由到不同的专家组合。</p>
+</li>
+</ul>
+<p>论文另外把归一化换成了 <strong>DyT（dynamic tanh）</strong> 替代 LayerNorm，用更便宜的方式做激活归一。</p>
+<h2 id="机制二：模态交换对比学习"><a href="#机制二：模态交换对比学习" class="headerlink" title="机制二：模态交换对比学习"></a>机制二：模态交换对比学习</h2><p>序列模型容易”只信一个模态”（哪路特征好训就偏哪路）。论文的做法是构造增强视图——把序列里某个模态替换&#x2F;交换掉，然后要求交换前后的表示保持一致：</p>
+<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">Z_aug = Transformer( Dropout( DyT( S̄_aug ) ) )</span><br></pre></td></tr></table></figure>
+
+<p>这等于在训练层面强制”模型对模态缺失&#x2F;替换不敏感”，和主力损失一起联合优化（<code>L = L_SR + L_contrastive</code>）。</p>
+<h2 id="实验"><a href="#实验" class="headerlink" title="实验"></a>实验</h2><p>四个数据集（图 + 文两模态）：</p>
+<p>基线覆盖两类：序列类（GRU4Rec、SASRec、LRURec、FEARec）与多模态序列类（NOVA、DIF-SR、UniSRec、MISSRec，另对比 IISAN、M3SRec）。</p>
+<p><strong>主结果</strong>：CAMMSR 在所有数据集与指标上取得最好成绩，其中 NDCG@5 相对最强基线在 Games 上 +6.67%、Beauty 上 +15.32%。论文特别点出：IISAN、M3SRec 这些专门做多模态融合的方法已经很强，<strong>但它们的融合方式仍不足以为”模态间关系”建模</strong>——这正是 CAMMSR 的差异化位置。</p>
+<h3 id="品类标签噪声：一篇很实用的鲁棒性研究"><a href="#品类标签噪声：一篇很实用的鲁棒性研究" class="headerlink" title="品类标签噪声：一篇很实用的鲁棒性研究"></a>品类标签噪声：一篇很实用的鲁棒性研究</h3><p>因为门控依赖品类标签，一个自然的问题是”品类标错了会怎样”。论文做了两种破坏方式：<strong>Removal</strong>（把品类信息删掉）与 <strong>Misleading</strong>（把品类替换成错的），各按 10%&#x2F;20%&#x2F;30% 比例注入。Toys 数据集（NDCG@10 &#x2F; MRR@10）：</p>
+<p>三条可读的结论：<strong>品类噪声是可承受的</strong>（30% 删除只掉约 5%）；**”有噪声”比”有错味”更安全<strong>（Removal 全程好于同比例的 Misleading）；也就是说，模型拿到的品类信息</strong>错<strong>比</strong>缺**更伤。</p>
+<h3 id="模态贡献：文本比图片更关键"><a href="#模态贡献：文本比图片更关键" class="headerlink" title="模态贡献：文本比图片更关键"></a>模态贡献：文本比图片更关键</h3><p>去掉单模态的对照（Figure 4）显示，<strong>去掉视觉（w&#x2F;o V）的结果优于去掉文本（w&#x2F;o T）</strong>——在这四个数据集上，文本模态的贡献大于图像。这个结论和很多多模态推荐论文”图像更重要”的默认印象相反，值得注意（数据集差异：这里的序列建模更依赖语义描述）。</p>
+<p><img src="/images/4e1c740882025e70c2db6756a9ebc059.png" alt="移除单个模态后的性能"></p>
+<p><em>这张图按数据集分组，对比完整模型与两个消融变体（去视觉 &#x2F; 去文本）。读法是横向比较两组柱子的高度差：去视觉之后掉得少、去文本之后掉得多，两条差距在所有数据集上方向一致。它给出的工程含义是：如果算力或数据只能保一路模态，保住文本的收益更大。</em></p>
+<h3 id="效率"><a href="#效率" class="headerlink" title="效率"></a>效率</h3><p>论文把”每 epoch 训练时间”与”效果（NDCG@10）”画成散点（Games 与 Beauty），看谁在 Pareto 前沿；同时给了收敛轮数、总训练时间与推理时间：</p>
+<p><img src="/images/86d4abc86cde82899dc284329955cb66.png" alt="效率与效果的权衡"></p>
+<p><em>散点图的横轴是每轮训练时间、纵轴是 NDCG@10，越靠左上越好。这张图的作用是把”涨点”和”变贵”分开看：CAMMSR 落在左上区域，也就是在精度更高的一侧，训练开销并没有按比例膨胀。对工业落地来说，这比单纯报一个绝对精度更有意义。</em></p>
+<h3 id="案例"><a href="#案例" class="headerlink" title="案例"></a>案例</h3><p>论文在 Beauty 上给了一个案例：当目标序列的品类暗示”该看文本”时，网格门控会动态放大文本信号的权重，把视觉上相似但与语义无关的物品滤掉。这解释了”品类引导 + 注意力门控”在推理时的具体行为。</p>
+<p><strong>超参</strong>：专家数量 K &#x3D; 4 时在所有指标上最优（不是越多越好）。</p>
+<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>CAMMSR 的两个支点很清楚：<strong>把专家放在多模态拼接特征上</strong>（从而显式建模模态协同，而不是分开加权），以及<strong>用品类作为门控的条件信号</strong>（让模态权重随语境变化）。配套的品类噪声研究给了一个有实践价值的结论——品类信息”缺”比”错”安全；模态消融则提示在这个任务上文本比图像更关键。</p>
+<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
+<li><p>论文：CAMMSR: Category-Guided Attentive Mixture of Experts for Multimodal Sequential Recommendation（arXiv:2603.04320）</p>
+</li>
+<li><p>相关基线：GRU4Rec、SASRec、LRURec、FEARec、NOVA、DIF-SR、UniSRec、MISSRec、IISAN、M3SRec</p>
+</li>
+<li><p>关键组件：注意力混合专家（MoE）、DyT（Dynamic Tanh）、模态交换对比学习</p>
+</li>
+</ul>
+]]></content>
+      <categories>
+        <category>推荐系统</category>
+        <category>多模态推荐</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+      </tags>
+  </entry>
+  <entry>
     <title>模态缺失时补出来的特征为什么不能用：CaIRec 的两阶段校准</title>
     <url>/article/cairec-calibrated-modality-imputation/</url>
     <content><![CDATA[<blockquote>
@@ -269,62 +325,6 @@
 <li><p>相关工作：LightGCN（SIGIR’20）、SimGCL（SIGIR’22）、VBPR（AAAI’16）、MILK、I³-MRec、MIG-GT、LRMM、CI2MG、CalMRL、DGMRec、HEAT、PGL</p>
 </li>
 <li><p>评测基线覆盖：协同过滤、通用多模态推荐、缺失感知多模态推荐三类共 11 个</p>
-</li>
-</ul>
-]]></content>
-      <categories>
-        <category>推荐系统</category>
-        <category>多模态推荐</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>专家该建模模态组合而不是单个模态：CAMMSR 的品类引导 MoE</title>
-    <url>/article/cammsr-category-guided-moe-seqrec/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2603.04320">arXiv 2603.04320</a></p>
-</blockquote>
-<p>序列推荐里的多模态融合，主流做法是”每个模态各自编码 → 再按权重加权求和”。CAMMSR 指出这套流程漏掉了一件事：<strong>模态之间是有协同关系的</strong>——图和文放在一起才说明一个商品是什么，分开编码再相加就把这层关系丢掉了。而且用户对模态的关注是<strong>动态、且和品类相关</strong>的：买手机时看参数（文本），买衣服时看款式（图片）。</p>
-<h2 id="整体设计"><a href="#整体设计" class="headerlink" title="整体设计"></a>整体设计</h2><p>CAMMSR 把”品类（category）”当作调制模态权重的上下文信号，用一套品类引导的注意力混合专家做融合。</p>
-<p><img src="/images/8d1e174e72f58eb110b67605844cdecb.png" alt="CAMMSR 整体框架"></p>
-<p><em>框架左侧是流程说明、右侧逐组件展开，共四块：①物品表示初始化——ID、文本、图像三路分别编码；②品类引导的注意力混合专家（核心）：门控网络根据物品的品类决定各专家的权重，而每个专家不是作用在单个模态上，而是作用在多个模态拼接后的特征上——这是它和”先分开加权”最本质的区别；③用户兴趣学习——把各模态的行为序列各自送进 Transformer 编码器，建模兴趣演化；④模态交换对比学习——构造”交换了模态的序列”作为增强视图做对齐。</em></p>
-<h2 id="机制一：为什么专家要作用在”拼接后”的特征上"><a href="#机制一：为什么专家要作用在”拼接后”的特征上" class="headerlink" title="机制一：为什么专家要作用在”拼接后”的特征上"></a>机制一：为什么专家要作用在”拼接后”的特征上</h2><p>融合模块的形式是：</p>
-<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">ê_&#123;i_m&#125; = Σ_k  g_k^m · Expert_k( Con(e_&#123;i_id&#125;, e_&#123;i_text&#125;, e_&#123;i_image&#125;) )</span><br></pre></td></tr></table></figure>
-
-<p>两个细节值得注意：</p>
-<ul>
-<li><p><strong>输入是拼接</strong>：专家的输入是多模态拼接而非单模态特征，所以专家学的是”模态组合在一起时的模式”，天然覆盖了协同效应；门控再按品类决定”现在该让哪些专家说话”。</p>
-</li>
-<li><p><strong>门控由品类引导</strong>：<code>g_k^m</code> 不是纯输入驱动的，而是带品类条件——同一个视觉相似的物品，在不同品类下会被路由到不同的专家组合。</p>
-</li>
-</ul>
-<p>论文另外把归一化换成了 <strong>DyT（dynamic tanh）</strong> 替代 LayerNorm，用更便宜的方式做激活归一。</p>
-<h2 id="机制二：模态交换对比学习"><a href="#机制二：模态交换对比学习" class="headerlink" title="机制二：模态交换对比学习"></a>机制二：模态交换对比学习</h2><p>序列模型容易”只信一个模态”（哪路特征好训就偏哪路）。论文的做法是构造增强视图——把序列里某个模态替换&#x2F;交换掉，然后要求交换前后的表示保持一致：</p>
-<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">Z_aug = Transformer( Dropout( DyT( S̄_aug ) ) )</span><br></pre></td></tr></table></figure>
-
-<p>这等于在训练层面强制”模型对模态缺失&#x2F;替换不敏感”，和主力损失一起联合优化（<code>L = L_SR + L_contrastive</code>）。</p>
-<h2 id="实验"><a href="#实验" class="headerlink" title="实验"></a>实验</h2><p>四个数据集（图 + 文两模态）：</p>
-<p>基线覆盖两类：序列类（GRU4Rec、SASRec、LRURec、FEARec）与多模态序列类（NOVA、DIF-SR、UniSRec、MISSRec，另对比 IISAN、M3SRec）。</p>
-<p><strong>主结果</strong>：CAMMSR 在所有数据集与指标上取得最好成绩，其中 NDCG@5 相对最强基线在 Games 上 +6.67%、Beauty 上 +15.32%。论文特别点出：IISAN、M3SRec 这些专门做多模态融合的方法已经很强，<strong>但它们的融合方式仍不足以为”模态间关系”建模</strong>——这正是 CAMMSR 的差异化位置。</p>
-<h3 id="品类标签噪声：一篇很实用的鲁棒性研究"><a href="#品类标签噪声：一篇很实用的鲁棒性研究" class="headerlink" title="品类标签噪声：一篇很实用的鲁棒性研究"></a>品类标签噪声：一篇很实用的鲁棒性研究</h3><p>因为门控依赖品类标签，一个自然的问题是”品类标错了会怎样”。论文做了两种破坏方式：<strong>Removal</strong>（把品类信息删掉）与 <strong>Misleading</strong>（把品类替换成错的），各按 10%&#x2F;20%&#x2F;30% 比例注入。Toys 数据集（NDCG@10 &#x2F; MRR@10）：</p>
-<p>三条可读的结论：<strong>品类噪声是可承受的</strong>（30% 删除只掉约 5%）；**”有噪声”比”有错味”更安全<strong>（Removal 全程好于同比例的 Misleading）；也就是说，模型拿到的品类信息</strong>错<strong>比</strong>缺**更伤。</p>
-<h3 id="模态贡献：文本比图片更关键"><a href="#模态贡献：文本比图片更关键" class="headerlink" title="模态贡献：文本比图片更关键"></a>模态贡献：文本比图片更关键</h3><p>去掉单模态的对照（Figure 4）显示，<strong>去掉视觉（w&#x2F;o V）的结果优于去掉文本（w&#x2F;o T）</strong>——在这四个数据集上，文本模态的贡献大于图像。这个结论和很多多模态推荐论文”图像更重要”的默认印象相反，值得注意（数据集差异：这里的序列建模更依赖语义描述）。</p>
-<p><img src="/images/4e1c740882025e70c2db6756a9ebc059.png" alt="移除单个模态后的性能"></p>
-<p><em>这张图按数据集分组，对比完整模型与两个消融变体（去视觉 &#x2F; 去文本）。读法是横向比较两组柱子的高度差：去视觉之后掉得少、去文本之后掉得多，两条差距在所有数据集上方向一致。它给出的工程含义是：如果算力或数据只能保一路模态，保住文本的收益更大。</em></p>
-<h3 id="效率"><a href="#效率" class="headerlink" title="效率"></a>效率</h3><p>论文把”每 epoch 训练时间”与”效果（NDCG@10）”画成散点（Games 与 Beauty），看谁在 Pareto 前沿；同时给了收敛轮数、总训练时间与推理时间：</p>
-<p><img src="/images/86d4abc86cde82899dc284329955cb66.png" alt="效率与效果的权衡"></p>
-<p><em>散点图的横轴是每轮训练时间、纵轴是 NDCG@10，越靠左上越好。这张图的作用是把”涨点”和”变贵”分开看：CAMMSR 落在左上区域，也就是在精度更高的一侧，训练开销并没有按比例膨胀。对工业落地来说，这比单纯报一个绝对精度更有意义。</em></p>
-<h3 id="案例"><a href="#案例" class="headerlink" title="案例"></a>案例</h3><p>论文在 Beauty 上给了一个案例：当目标序列的品类暗示”该看文本”时，网格门控会动态放大文本信号的权重，把视觉上相似但与语义无关的物品滤掉。这解释了”品类引导 + 注意力门控”在推理时的具体行为。</p>
-<p><strong>超参</strong>：专家数量 K &#x3D; 4 时在所有指标上最优（不是越多越好）。</p>
-<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>CAMMSR 的两个支点很清楚：<strong>把专家放在多模态拼接特征上</strong>（从而显式建模模态协同，而不是分开加权），以及<strong>用品类作为门控的条件信号</strong>（让模态权重随语境变化）。配套的品类噪声研究给了一个有实践价值的结论——品类信息”缺”比”错”安全；模态消融则提示在这个任务上文本比图像更关键。</p>
-<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
-<li><p>论文：CAMMSR: Category-Guided Attentive Mixture of Experts for Multimodal Sequential Recommendation（arXiv:2603.04320）</p>
-</li>
-<li><p>相关基线：GRU4Rec、SASRec、LRURec、FEARec、NOVA、DIF-SR、UniSRec、MISSRec、IISAN、M3SRec</p>
-</li>
-<li><p>关键组件：注意力混合专家（MoE）、DyT（Dynamic Tanh）、模态交换对比学习</p>
 </li>
 </ul>
 ]]></content>
@@ -938,6 +938,54 @@
       </tags>
   </entry>
   <entry>
+    <title>冷启动推荐的知识引导检索增强生成</title>
+    <url>/article/kg-guided-rag-cold-start/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2505.20773">arXiv 2505.20773</a> · 代码：论文未公开</p>
+</blockquote>
+<h2 id="主要贡献"><a href="#主要贡献" class="headerlink" title="主要贡献"></a>主要贡献</h2><p>提出ColdRAG框架，通过动态构建领域知识图谱和LLM引导的多跳推理，解决了冷启动推荐中静态知识图谱维护成本高、LLM依赖预过滤候选列表的问题。在三个Amazon数据集上，Recall@10相对最优基线提升26.76%-123.81%，同时降低了生成不稳定性和幻觉率。</p>
+<h3 id="创新点"><a href="#创新点" class="headerlink" title="创新点"></a>创新点</h3><ol>
+<li><p>创新点1：动态知识图谱构建。利用LLM从商品元数据（标题、描述、属性、评论）中自动提取实体和关系，构建可增量更新的结构化语义图，避免了静态图谱的维护成本和过时问题。</p>
+</li>
+<li><p>创新点2：LLM引导的自适应候选检索。将候选生成视为目标导向的图遍历，通过LLM对边进行相关性评分（阈值λ&#x3D;7），实现多跳推理，无需预过滤候选列表，解决了LLM上下文窗口限制。</p>
+</li>
+<li><p>创新点3：证据路径驱动的推荐。检索过程中保留实体和关系的自然语言描述作为证据，在最终推荐时作为系统提示提供语义基础，显著降低了LLM的幻觉率（降至3.15%）。</p>
+</li>
+</ol>
+<h2 id="方法论"><a href="#方法论" class="headerlink" title="方法论"></a>方法论</h2><p>采用检索增强生成（RAG）框架，结合动态知识图谱构建与LLM推理。首先用LLM生成商品画像并提取实体关系构建图结构；推理时，基于用户历史嵌入定位图节点，通过LLM评分边进行多跳扩展，收集候选集；最后用检索到的上下文和候选集生成推荐。</p>
+<h2 id="Benchmark-与数据集"><a href="#Benchmark-与数据集" class="headerlink" title="Benchmark 与数据集"></a>Benchmark 与数据集</h2><ul>
+<li><p>Amazon Review数据集（Games）</p>
+</li>
+<li><p>Amazon Review数据集（Toys）</p>
+</li>
+<li><p>Amazon Review数据集（Office）</p>
+</li>
+</ul>
+<h2 id="实验条件"><a href="#实验条件" class="headerlink" title="实验条件"></a>实验条件</h2><ul>
+<li><p><strong>数据与任务设置</strong>：数据集：Amazon Review数据集（Games）、Amazon Review数据集（Toys）、Amazon Review数据集（Office）；任务：Experiments We conduct comprehensive experiments to evaluate the effectiveness of ColdRAG in item cold-start recommendation.；划分：leave-one-out</p>
+</li>
+<li><p><strong>基线与对照</strong>：For training-based baselines, these 500 cold-item sequences are used for testing, and all remaining sequences form the training set, ensuring consistent evaluation between training-based and training-free settings.；## 4.1.2 Baselines We compare ColdRAG with representative baselines spanning both training-based and trainingfree paradigms.；Among the training-based baselines, UniSRec fine-tunes a pretrained model, whereas CLCRec and TDRO are trained from scratch.</p>
+</li>
+<li><p><strong>评价指标</strong>：RECALL@10、NDCG@10</p>
+</li>
+<li><p><strong>实现环境与关键参数</strong>：原文未披露</p>
+</li>
+</ul>
+<blockquote>
+<p>实验条件由 Summary 2.0 从解析原文提取；证据锚点：ev-experiment-01。</p>
+</blockquote>
+<h2 id="实验效果"><a href="#实验效果" class="headerlink" title="实验效果"></a>实验效果</h2><p>在Games、Toys、Office三个数据集上，ColdRAG（使用GPT）的Recall@10分别达到12.38%、5.40%、8.60%，NDCG@10分别为4.37%、2.29%、3.26%。相比最强基线（KALM4Rec&#x2F;LLMRank），Recall@10提升78.22%、26.76%、123.81%。使用Qwen模型时，Games数据集Recall@10达19.57%。幻觉率仅3.15%，远低于其他LLM方法的5-10%。</p>
+<h2 id="对推荐系统-Agent-开发的借鉴"><a href="#对推荐系统-Agent-开发的借鉴" class="headerlink" title="对推荐系统 Agent 开发的借鉴"></a>对推荐系统 Agent 开发的借鉴</h2><p>对推荐Agent开发有重要借鉴价值：1）算法设计：可采用动态知识图谱作为Agent的长期记忆，支持增量更新；2）推理机制：LLM引导的多跳图遍历可作为Agent的推理策略，实现目标导向的探索；3）评估方法：论文的稳定性（5次运行方差）和幻觉率评估指标可直接用于Agent质量监控；4）系统架构：混合存储（图拓扑+向量数据库）的设计可复用，支持高效语义检索与结构化推理的结合。</p>
+]]></content>
+      <categories>
+        <category>推荐系统</category>
+        <category>知识图谱</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+      </tags>
+  </entry>
+  <entry>
     <title>知识图谱塞进 LLM 塞多少才合适：KERAG_R 的检索-选择-格式化流程</title>
     <url>/article/kerag-rec-knowledge-enhanced-rag/</url>
     <content><![CDATA[<blockquote>
@@ -1092,54 +1140,6 @@
       <categories>
         <category>推荐系统</category>
         <category>图对比学习</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>冷启动推荐的知识引导检索增强生成</title>
-    <url>/article/kg-guided-rag-cold-start/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2505.20773">arXiv 2505.20773</a> · 代码：论文未公开</p>
-</blockquote>
-<h2 id="主要贡献"><a href="#主要贡献" class="headerlink" title="主要贡献"></a>主要贡献</h2><p>提出ColdRAG框架，通过动态构建领域知识图谱和LLM引导的多跳推理，解决了冷启动推荐中静态知识图谱维护成本高、LLM依赖预过滤候选列表的问题。在三个Amazon数据集上，Recall@10相对最优基线提升26.76%-123.81%，同时降低了生成不稳定性和幻觉率。</p>
-<h3 id="创新点"><a href="#创新点" class="headerlink" title="创新点"></a>创新点</h3><ol>
-<li><p>创新点1：动态知识图谱构建。利用LLM从商品元数据（标题、描述、属性、评论）中自动提取实体和关系，构建可增量更新的结构化语义图，避免了静态图谱的维护成本和过时问题。</p>
-</li>
-<li><p>创新点2：LLM引导的自适应候选检索。将候选生成视为目标导向的图遍历，通过LLM对边进行相关性评分（阈值λ&#x3D;7），实现多跳推理，无需预过滤候选列表，解决了LLM上下文窗口限制。</p>
-</li>
-<li><p>创新点3：证据路径驱动的推荐。检索过程中保留实体和关系的自然语言描述作为证据，在最终推荐时作为系统提示提供语义基础，显著降低了LLM的幻觉率（降至3.15%）。</p>
-</li>
-</ol>
-<h2 id="方法论"><a href="#方法论" class="headerlink" title="方法论"></a>方法论</h2><p>采用检索增强生成（RAG）框架，结合动态知识图谱构建与LLM推理。首先用LLM生成商品画像并提取实体关系构建图结构；推理时，基于用户历史嵌入定位图节点，通过LLM评分边进行多跳扩展，收集候选集；最后用检索到的上下文和候选集生成推荐。</p>
-<h2 id="Benchmark-与数据集"><a href="#Benchmark-与数据集" class="headerlink" title="Benchmark 与数据集"></a>Benchmark 与数据集</h2><ul>
-<li><p>Amazon Review数据集（Games）</p>
-</li>
-<li><p>Amazon Review数据集（Toys）</p>
-</li>
-<li><p>Amazon Review数据集（Office）</p>
-</li>
-</ul>
-<h2 id="实验条件"><a href="#实验条件" class="headerlink" title="实验条件"></a>实验条件</h2><ul>
-<li><p><strong>数据与任务设置</strong>：数据集：Amazon Review数据集（Games）、Amazon Review数据集（Toys）、Amazon Review数据集（Office）；任务：Experiments We conduct comprehensive experiments to evaluate the effectiveness of ColdRAG in item cold-start recommendation.；划分：leave-one-out</p>
-</li>
-<li><p><strong>基线与对照</strong>：For training-based baselines, these 500 cold-item sequences are used for testing, and all remaining sequences form the training set, ensuring consistent evaluation between training-based and training-free settings.；## 4.1.2 Baselines We compare ColdRAG with representative baselines spanning both training-based and trainingfree paradigms.；Among the training-based baselines, UniSRec fine-tunes a pretrained model, whereas CLCRec and TDRO are trained from scratch.</p>
-</li>
-<li><p><strong>评价指标</strong>：RECALL@10、NDCG@10</p>
-</li>
-<li><p><strong>实现环境与关键参数</strong>：原文未披露</p>
-</li>
-</ul>
-<blockquote>
-<p>实验条件由 Summary 2.0 从解析原文提取；证据锚点：ev-experiment-01。</p>
-</blockquote>
-<h2 id="实验效果"><a href="#实验效果" class="headerlink" title="实验效果"></a>实验效果</h2><p>在Games、Toys、Office三个数据集上，ColdRAG（使用GPT）的Recall@10分别达到12.38%、5.40%、8.60%，NDCG@10分别为4.37%、2.29%、3.26%。相比最强基线（KALM4Rec&#x2F;LLMRank），Recall@10提升78.22%、26.76%、123.81%。使用Qwen模型时，Games数据集Recall@10达19.57%。幻觉率仅3.15%，远低于其他LLM方法的5-10%。</p>
-<h2 id="对推荐系统-Agent-开发的借鉴"><a href="#对推荐系统-Agent-开发的借鉴" class="headerlink" title="对推荐系统 Agent 开发的借鉴"></a>对推荐系统 Agent 开发的借鉴</h2><p>对推荐Agent开发有重要借鉴价值：1）算法设计：可采用动态知识图谱作为Agent的长期记忆，支持增量更新；2）推理机制：LLM引导的多跳图遍历可作为Agent的推理策略，实现目标导向的探索；3）评估方法：论文的稳定性（5次运行方差）和幻觉率评估指标可直接用于Agent质量监控；4）系统架构：混合存储（图拓扑+向量数据库）的设计可复用，支持高效语义检索与结构化推理的结合。</p>
-]]></content>
-      <categories>
-        <category>推荐系统</category>
-        <category>知识图谱</category>
       </categories>
       <tags>
         <tag>论文速读</tag>
@@ -1854,78 +1854,6 @@
       </tags>
   </entry>
   <entry>
-    <title>把「可解释」做成可测量的模块：MATRAG 的多智能体透明推荐</title>
-    <url>/article/matrag-multi-agent-transparent-rag/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2604.20848">arXiv 2604.20848</a></p>
-</blockquote>
-<p>基于 LLM 的推荐系统一直被三件事拖着：<strong>决策不透明</strong>（给出了推荐却说不清为什么）、<strong>事实幻觉</strong>（预训练知识里没有的物品属性会被编出来）、<strong>多主体利益难协调</strong>（用户、物品、平台、以及越来越多参与进来的自治智能体，各自诉求不同）。MATRAG 把这三件事放在同一个框架里处理：<strong>多智能体分工 + 知识图谱子图检索 + 可量化的透明度打分</strong>。</p>
-<hr>
-<h2 id="框架：四个专职智能体-一个编排者"><a href="#框架：四个专职智能体-一个编排者" class="headerlink" title="框架：四个专职智能体 + 一个编排者"></a>框架：四个专职智能体 + 一个编排者</h2><p><img src="/images/34e306d7711b703c5a989ce7ccd8a6c9.png" alt="MATRAG 框架总览：四个专职智能体由编排者调度，配合知识图谱检索与透明度打分"></p>
-<p>如上图，MATRAG 由<strong>四个专职智能体</strong>加一个<strong>中央编排者（Orchestrator）</strong>组成。每个智能体都是 LLM 实例，配上各自角色的指令与工具：</p>
-<p>编排者这一步是”元决策”：它先分析请求类型，再把子任务分派下去，最后综合各方输出。这也是论文与既有单智能体方案（InteRecAgent、RecMind）的主要分野——<strong>协作而非单点工具调用</strong>。</p>
-<h3 id="知识图谱检索"><a href="#知识图谱检索" class="headerlink" title="知识图谱检索"></a>知识图谱检索</h3><p>知识图谱在 MATRAG 里承担”事实底座”的角色。物品通过实体匹配挂到外部 KG 上（Amazon Electronics 从商品元数据构图，MovieLens-1M 通过实体匹配挂到 Freebase，Yelp 用商户属性构图），检索时做的是<strong>子图检索</strong>而不是文本块检索——这也是 GraphRAG 相对标准 RAG 的改进方向：把”找相似文本”换成”找相关关系”。</p>
-<p>具体实现上，KG 嵌入用 <strong>SentenceBERT</strong> 在推荐领域的知识图谱上训练，用于子图检索。</p>
-<h3 id="透明度打分：把”解释好不好”量化"><a href="#透明度打分：把”解释好不好”量化" class="headerlink" title="透明度打分：把”解释好不好”量化"></a>透明度打分：把”解释好不好”量化</h3><p>这是论文最有辨识度的部分。解释质量被拆成三个维度，其中 <strong>Faithfulness（忠实性）</strong> 用基于蕴含（NLI）的方式计算：</p>
-<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">Faith(e, C, Ŝ) = (1/|C_e|) Σ_&#123;c ∈ C_e&#125; NLI( c, C ∪ Ŝ )      (7)</span><br></pre></td></tr></table></figure>
-
-<p>直觉解释：把解释拆成若干陈述 <code>c</code>，逐条判断它是否被”检索到的上下文 <code>C</code> 与推理链 <code>Ŝ</code>“所蕴含。<strong>解释里的每一句话，都应该能在证据里找到出处</strong>——这样就把”说起来很顺但其实是编的”这类解释挡在门外。</p>
-<p>另外两个维度是 Coherence（连贯性，用流畅度&#x2F;BLEU 一类指标衡量）与综合的 Transparency Score。</p>
-<h3 id="训练策略"><a href="#训练策略" class="headerlink" title="训练策略"></a>训练策略</h3><p>MATRAG 主要走零样本&#x2F;少样本路线，只微调三个部件：</p>
-<ol>
-<li><p><strong>KG 嵌入</strong>：SentenceBERT 在领域 KG 上训练（供子图检索）</p>
-</li>
-<li><p><strong>透明度打分器</strong>：用人工标注的解释质量数据微调一个小 LLM</p>
-</li>
-<li><p><strong>智能体编排</strong>：用 RLHF 优化编排者的调用序列</p>
-</li>
-</ol>
-<hr>
-<h2 id="实验"><a href="#实验" class="headerlink" title="实验"></a>实验</h2><h3 id="数据集"><a href="#数据集" class="headerlink" title="数据集"></a>数据集</h3><h3 id="主结果"><a href="#主结果" class="headerlink" title="主结果"></a>主结果</h3><p>基线覆盖得很全：从 BPR、LightGCN、SASRec 到 KGAT、KGIN，再到 LLM 侧的 TALLRec、Chat-Rec、LLMRank，以及智能体侧的 InteRecAgent、RecMind、MACRec、K-RagRec、G-CRS。<strong>MATRAG 在所有数据集、所有指标上都是最优</strong>，且提升幅度在 9%–15% 这个区间，不是靠单点运气。</p>
-<h3 id="解释质量：提升幅度比精度更大"><a href="#解释质量：提升幅度比精度更大" class="headerlink" title="解释质量：提升幅度比精度更大"></a>解释质量：提升幅度比精度更大</h3><p>忠实性从 0.751 提到 <strong>0.847</strong>（+12.8%），透明度从 0.738 提到 <strong>0.856</strong>（+16.0%）。这说明 KG 子图检索 + 蕴含式校验的组合，确实让”解释有据可依”这件事可度量、可提升。</p>
-<p>人工评测（1–5 分，四个维度：有用性、可信度、信息量、个性化）也一致：</p>
-<h3 id="消融：哪块拆掉最疼"><a href="#消融：哪块拆掉最疼" class="headerlink" title="消融：哪块拆掉最疼"></a>消融：哪块拆掉最疼</h3><p>这张表把”谁管精度、谁管解释”分得很清楚：</p>
-<ul>
-<li><p><strong>Reasoning Agent 与”智能体协作”本身</strong>是精度的两根支柱：去掉任一都掉 14%–15%。</p>
-</li>
-<li><p><strong>Explanation Agent 与透明度打分</strong>几乎不影响精度（−0.4%、−1.7%），但<strong>解释质量断崖式下跌</strong>（−28.5%、−10.3%）。</p>
-</li>
-</ul>
-<p>这是一个实用的结论：**”可解释性”是可以单独加装、也可以单独评估的模块<strong>，不必和精度纠缠。论文里”单智能体（无协作）”这个对照也值得注意——它说明收益来自</strong>分工与编排**，而不只是”多调几次 LLM”。</p>
-<h3 id="效率：用延迟换精度"><a href="#效率：用延迟换精度" class="headerlink" title="效率：用延迟换精度"></a>效率：用延迟换精度</h3><p>MATRAG 的开销最高：延迟 5.3 秒、6 次 LLM 调用、5 次 KG 查询。这是多智能体 + 子图检索的结构性代价，论文没有回避这一点——它换来的就是上面那些精度与透明度数字。</p>
-<h3 id="分用户冷热度看：冷启动受益最大"><a href="#分用户冷热度看：冷启动受益最大" class="headerlink" title="分用户冷热度看：冷启动受益最大"></a>分用户冷热度看：冷启动受益最大</h3><p>三类用户都在涨，但<strong>低交互用户组的相对提升最大</strong>（0.298 → 0.412，**+38%**）。这符合”知识图谱补的是交互数据之外的信息”这一逻辑：交互越少，外部知识越关键。</p>
-<hr>
-<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>MATRAG 的价值不在某个单点技巧，而在于<strong>把”可解释性”从一句口号变成了可测量的模块</strong>：</p>
-<ol>
-<li><p><strong>多智能体分工 + 编排者</strong>：消融显示精度收益主要来自”推理者”和”协作机制”本身，而不是智能体数量。</p>
-</li>
-<li><p><strong>子图检索替代文本检索</strong>：KG 在这里是事实底座，检索的是关系而不是相似文本段落。</p>
-</li>
-<li><p><strong>透明度可量化、可单独优化</strong>：忠实性用 NLI 蕴含逐句校验；去掉解释相关模块，精度几乎不掉而解释质量掉 28.5%，说明这条线可以独立推进。</p>
-</li>
-<li><p><strong>代价明确</strong>：延迟 5.3 秒、6 次 LLM 调用，属于用算力换质量的设计取向；对冷启动用户收益最大。</p>
-</li>
-</ol>
-<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
-<li><p>MATRAG: Multi-Agent Transparent Retrieval-Augmented Generation for Explainable Recommendations — <a href="https://arxiv.org/abs/2604.20848">arXiv:2604.20848</a></p>
-</li>
-<li><p>相关智能体推荐基线：InteRecAgent、RecMind、MACRec（多智能体协作推荐）、G-CRS、K-RagRec</p>
-</li>
-<li><p>相关 KG 推荐基线：KGAT、KGIN</p>
-</li>
-<li><p>相关 RAG 工作：GraphRAG（图检索增强生成）</p>
-</li>
-</ul>
-]]></content>
-      <categories>
-        <category>推荐系统</category>
-        <category>知识图谱</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
-      </tags>
-  </entry>
-  <entry>
     <title>海上远程操作中心高效认证方法</title>
     <url>/article/maritime-remote-operation-certification/</url>
     <content><![CDATA[<blockquote>
@@ -2022,6 +1950,78 @@
 ]]></content>
       <categories>
         <category>跨学科与基础</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>把「可解释」做成可测量的模块：MATRAG 的多智能体透明推荐</title>
+    <url>/article/matrag-multi-agent-transparent-rag/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2604.20848">arXiv 2604.20848</a></p>
+</blockquote>
+<p>基于 LLM 的推荐系统一直被三件事拖着：<strong>决策不透明</strong>（给出了推荐却说不清为什么）、<strong>事实幻觉</strong>（预训练知识里没有的物品属性会被编出来）、<strong>多主体利益难协调</strong>（用户、物品、平台、以及越来越多参与进来的自治智能体，各自诉求不同）。MATRAG 把这三件事放在同一个框架里处理：<strong>多智能体分工 + 知识图谱子图检索 + 可量化的透明度打分</strong>。</p>
+<hr>
+<h2 id="框架：四个专职智能体-一个编排者"><a href="#框架：四个专职智能体-一个编排者" class="headerlink" title="框架：四个专职智能体 + 一个编排者"></a>框架：四个专职智能体 + 一个编排者</h2><p><img src="/images/34e306d7711b703c5a989ce7ccd8a6c9.png" alt="MATRAG 框架总览：四个专职智能体由编排者调度，配合知识图谱检索与透明度打分"></p>
+<p>如上图，MATRAG 由<strong>四个专职智能体</strong>加一个<strong>中央编排者（Orchestrator）</strong>组成。每个智能体都是 LLM 实例，配上各自角色的指令与工具：</p>
+<p>编排者这一步是”元决策”：它先分析请求类型，再把子任务分派下去，最后综合各方输出。这也是论文与既有单智能体方案（InteRecAgent、RecMind）的主要分野——<strong>协作而非单点工具调用</strong>。</p>
+<h3 id="知识图谱检索"><a href="#知识图谱检索" class="headerlink" title="知识图谱检索"></a>知识图谱检索</h3><p>知识图谱在 MATRAG 里承担”事实底座”的角色。物品通过实体匹配挂到外部 KG 上（Amazon Electronics 从商品元数据构图，MovieLens-1M 通过实体匹配挂到 Freebase，Yelp 用商户属性构图），检索时做的是<strong>子图检索</strong>而不是文本块检索——这也是 GraphRAG 相对标准 RAG 的改进方向：把”找相似文本”换成”找相关关系”。</p>
+<p>具体实现上，KG 嵌入用 <strong>SentenceBERT</strong> 在推荐领域的知识图谱上训练，用于子图检索。</p>
+<h3 id="透明度打分：把”解释好不好”量化"><a href="#透明度打分：把”解释好不好”量化" class="headerlink" title="透明度打分：把”解释好不好”量化"></a>透明度打分：把”解释好不好”量化</h3><p>这是论文最有辨识度的部分。解释质量被拆成三个维度，其中 <strong>Faithfulness（忠实性）</strong> 用基于蕴含（NLI）的方式计算：</p>
+<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">Faith(e, C, Ŝ) = (1/|C_e|) Σ_&#123;c ∈ C_e&#125; NLI( c, C ∪ Ŝ )      (7)</span><br></pre></td></tr></table></figure>
+
+<p>直觉解释：把解释拆成若干陈述 <code>c</code>，逐条判断它是否被”检索到的上下文 <code>C</code> 与推理链 <code>Ŝ</code>“所蕴含。<strong>解释里的每一句话，都应该能在证据里找到出处</strong>——这样就把”说起来很顺但其实是编的”这类解释挡在门外。</p>
+<p>另外两个维度是 Coherence（连贯性，用流畅度&#x2F;BLEU 一类指标衡量）与综合的 Transparency Score。</p>
+<h3 id="训练策略"><a href="#训练策略" class="headerlink" title="训练策略"></a>训练策略</h3><p>MATRAG 主要走零样本&#x2F;少样本路线，只微调三个部件：</p>
+<ol>
+<li><p><strong>KG 嵌入</strong>：SentenceBERT 在领域 KG 上训练（供子图检索）</p>
+</li>
+<li><p><strong>透明度打分器</strong>：用人工标注的解释质量数据微调一个小 LLM</p>
+</li>
+<li><p><strong>智能体编排</strong>：用 RLHF 优化编排者的调用序列</p>
+</li>
+</ol>
+<hr>
+<h2 id="实验"><a href="#实验" class="headerlink" title="实验"></a>实验</h2><h3 id="数据集"><a href="#数据集" class="headerlink" title="数据集"></a>数据集</h3><h3 id="主结果"><a href="#主结果" class="headerlink" title="主结果"></a>主结果</h3><p>基线覆盖得很全：从 BPR、LightGCN、SASRec 到 KGAT、KGIN，再到 LLM 侧的 TALLRec、Chat-Rec、LLMRank，以及智能体侧的 InteRecAgent、RecMind、MACRec、K-RagRec、G-CRS。<strong>MATRAG 在所有数据集、所有指标上都是最优</strong>，且提升幅度在 9%–15% 这个区间，不是靠单点运气。</p>
+<h3 id="解释质量：提升幅度比精度更大"><a href="#解释质量：提升幅度比精度更大" class="headerlink" title="解释质量：提升幅度比精度更大"></a>解释质量：提升幅度比精度更大</h3><p>忠实性从 0.751 提到 <strong>0.847</strong>（+12.8%），透明度从 0.738 提到 <strong>0.856</strong>（+16.0%）。这说明 KG 子图检索 + 蕴含式校验的组合，确实让”解释有据可依”这件事可度量、可提升。</p>
+<p>人工评测（1–5 分，四个维度：有用性、可信度、信息量、个性化）也一致：</p>
+<h3 id="消融：哪块拆掉最疼"><a href="#消融：哪块拆掉最疼" class="headerlink" title="消融：哪块拆掉最疼"></a>消融：哪块拆掉最疼</h3><p>这张表把”谁管精度、谁管解释”分得很清楚：</p>
+<ul>
+<li><p><strong>Reasoning Agent 与”智能体协作”本身</strong>是精度的两根支柱：去掉任一都掉 14%–15%。</p>
+</li>
+<li><p><strong>Explanation Agent 与透明度打分</strong>几乎不影响精度（−0.4%、−1.7%），但<strong>解释质量断崖式下跌</strong>（−28.5%、−10.3%）。</p>
+</li>
+</ul>
+<p>这是一个实用的结论：**”可解释性”是可以单独加装、也可以单独评估的模块<strong>，不必和精度纠缠。论文里”单智能体（无协作）”这个对照也值得注意——它说明收益来自</strong>分工与编排**，而不只是”多调几次 LLM”。</p>
+<h3 id="效率：用延迟换精度"><a href="#效率：用延迟换精度" class="headerlink" title="效率：用延迟换精度"></a>效率：用延迟换精度</h3><p>MATRAG 的开销最高：延迟 5.3 秒、6 次 LLM 调用、5 次 KG 查询。这是多智能体 + 子图检索的结构性代价，论文没有回避这一点——它换来的就是上面那些精度与透明度数字。</p>
+<h3 id="分用户冷热度看：冷启动受益最大"><a href="#分用户冷热度看：冷启动受益最大" class="headerlink" title="分用户冷热度看：冷启动受益最大"></a>分用户冷热度看：冷启动受益最大</h3><p>三类用户都在涨，但<strong>低交互用户组的相对提升最大</strong>（0.298 → 0.412，**+38%**）。这符合”知识图谱补的是交互数据之外的信息”这一逻辑：交互越少，外部知识越关键。</p>
+<hr>
+<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>MATRAG 的价值不在某个单点技巧，而在于<strong>把”可解释性”从一句口号变成了可测量的模块</strong>：</p>
+<ol>
+<li><p><strong>多智能体分工 + 编排者</strong>：消融显示精度收益主要来自”推理者”和”协作机制”本身，而不是智能体数量。</p>
+</li>
+<li><p><strong>子图检索替代文本检索</strong>：KG 在这里是事实底座，检索的是关系而不是相似文本段落。</p>
+</li>
+<li><p><strong>透明度可量化、可单独优化</strong>：忠实性用 NLI 蕴含逐句校验；去掉解释相关模块，精度几乎不掉而解释质量掉 28.5%，说明这条线可以独立推进。</p>
+</li>
+<li><p><strong>代价明确</strong>：延迟 5.3 秒、6 次 LLM 调用，属于用算力换质量的设计取向；对冷启动用户收益最大。</p>
+</li>
+</ol>
+<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
+<li><p>MATRAG: Multi-Agent Transparent Retrieval-Augmented Generation for Explainable Recommendations — <a href="https://arxiv.org/abs/2604.20848">arXiv:2604.20848</a></p>
+</li>
+<li><p>相关智能体推荐基线：InteRecAgent、RecMind、MACRec（多智能体协作推荐）、G-CRS、K-RagRec</p>
+</li>
+<li><p>相关 KG 推荐基线：KGAT、KGIN</p>
+</li>
+<li><p>相关 RAG 工作：GraphRAG（图检索增强生成）</p>
+</li>
+</ul>
+]]></content>
+      <categories>
+        <category>推荐系统</category>
+        <category>知识图谱</category>
       </categories>
       <tags>
         <tag>论文速读</tag>
@@ -2325,54 +2325,6 @@
       </tags>
   </entry>
   <entry>
-    <title>多模态大模型摘要与检索增强序列推荐</title>
-    <url>/article/multimodal-summary-rag-seqrec/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2512.20916">arXiv 2512.20916</a> · 代码：论文未公开</p>
-</blockquote>
-<h2 id="主要贡献"><a href="#主要贡献" class="headerlink" title="主要贡献"></a>主要贡献</h2><p>提出MMSRARec，一种基于多模态大语言模型（MLLM）的序列推荐方法。该方法通过三个核心阶段：1）利用强化学习（RLVR）将多模态物品信息自适应摘要为可解释的关键词；2）通过检索相似用户的历史行为，将协同信号转化为关键词上下文；3）采用多任务学习的参数高效微调（PEFT）对齐MLLM与推荐任务。该方法在三个真实数据集上取得了最优或次优性能，有效平衡了推荐性能、可解释性和推理效率，解决了现有MLLM方法在序列推荐中忽视协同信号、推理成本高和可解释性差的问题。</p>
-<h3 id="创新点"><a href="#创新点" class="headerlink" title="创新点"></a>创新点</h3><ol>
-<li><p>创新点1：首次将物品多模态信息通过MLLM摘要为自然语言关键词，并采用RLVR（含信息损失、重构难度和长度三重奖励）自适应优化摘要策略，替代了不可解释的向量或语义ID。</p>
-</li>
-<li><p>创新点2：受RAG启发，通过传统序列推荐模型（如SASRec）检索行为相似用户，将其后续交互物品的关键词作为协同信号上下文注入MLLM，首次将协同信号以自然语言形式融入语言模型推荐系统。</p>
-</li>
-<li><p>创新点3：设计多任务学习框架，通过构建多种推荐指令和正负样本对比训练，结合LoRA参数高效微调，使MLLM仅需单次推理即可完成推荐，大幅降低计算和时延成本。</p>
-</li>
-</ol>
-<h2 id="方法论"><a href="#方法论" class="headerlink" title="方法论"></a>方法论</h2><p>采用三阶段流水线：1）离线多模态摘要阶段，使用MLLM结合RLVR（GRPO算法）将物品图像和文本摘要为关键词；2）相似用户检索阶段，基于SASRec的ID特征嵌入计算余弦相似度，检索k个相似用户并将其后续交互物品的关键词作为上下文；3）多任务学习阶段，通过PEFT（LoRA）微调MLLM，使用包含正负样本的多种推荐指令进行监督学习，基于首token概率进行推荐。</p>
-<h2 id="Benchmark-与数据集"><a href="#Benchmark-与数据集" class="headerlink" title="Benchmark 与数据集"></a>Benchmark 与数据集</h2><ul>
-<li><p>Microlens</p>
-</li>
-<li><p>Amazon Baby</p>
-</li>
-<li><p>Amazon Games</p>
-</li>
-</ul>
-<h2 id="实验条件"><a href="#实验条件" class="headerlink" title="实验条件"></a>实验条件</h2><ul>
-<li><p><strong>数据与任务设置</strong>：数据集：Microlens、Amazon Baby、Amazon Games；任务：Experiment ## 4.1 Dataset We utilized open-source and real-world datasets from diverse recommendation domains to ensure broad applicability and robust validation: (1) Microlens [18], a micro-video recommendation dataset; (2) Amazon Baby [6], from the ecommerce domain, representing dense purchasing behavior in the baby product category; and (3) Amazon Games [16], which reflects user preferences in the digital goods sector.；划分：8:1:1</p>
-</li>
-<li><p><strong>基线与对照</strong>：Table 3: The Statistics of Datasets <table><tr><td>Dataset</td><td>Microlens</td><td>Amazon Baby</td><td>Amazon Game</td></tr><tr><td>#User</td><td>25411</td><td>41081</td><td>38808</td></tr><tr><td>#Item</td><td>20276</td><td>14393</td><td>13379</td></tr><tr><td>#Interaction</td><td>223263</td><td>400876</td><td>352136</td></tr><tr><td>#Avg Seqlen</td><td>11.35</td><td>13.65</td><td>13.23</td></tr></table> ## 4.2 Experimental Setup To assess the performance of baseline and our proposed method for multimodal sequential recommendations, we utilize HR@5, NDCG@5 and AUC as evaluation metrics.；## 4.3 Baseline To evaluate the efectiveness of our proposed method, we select several mainstream methods for comparison covering four categories of recommendation systems: 1.；## 4.4 Main Results Table 4 presents a comparison between our proposed MMSRARec and baseline methods across three real-world datasets.</p>
-</li>
-<li><p><strong>评价指标</strong>：HR@5、NDCG@5、AUC、HITRATE</p>
-</li>
-<li><p><strong>实现环境与关键参数</strong>：硬件：8×A800；框架：PyTorch</p>
-</li>
-</ul>
-<blockquote>
-<p>实验条件由 Summary 2.0 从解析原文提取；证据锚点：ev-experiment-01。</p>
-</blockquote>
-<h2 id="实验效果"><a href="#实验效果" class="headerlink" title="实验效果"></a>实验效果</h2><p>MMSRARec在三个数据集上均取得最佳或次优结果。在Microlens上HR@5达85.09（次优81.32），AUC达84.36；Amazon Baby上HR@5达81.50（次优77.61），AUC达85.27；Amazon Games上HR@5达83.74（次优79.86），AUC达85.81。相比MLLM-MSR（需6次推理，耗时7.35s），MMSRARec仅需1次推理，耗时0.73s（Qwen2.5VL-7B），性能显著提升。</p>
-<h2 id="对推荐系统-Agent-开发的借鉴"><a href="#对推荐系统-Agent-开发的借鉴" class="headerlink" title="对推荐系统 Agent 开发的借鉴"></a>对推荐系统 Agent 开发的借鉴</h2><p>对推荐Agent开发有重要借鉴价值：1）算法设计上，摘要+检索增强的范式可被Agent用于压缩用户画像和引入外部知识，RLVR奖励设计（信息性、重构性、长度）可指导Agent生成更精准的摘要；2）评估方法上，HR&#x2F;NDCG&#x2F;AUC指标及消融实验设计（分阶段移除组件）可直接复用；3）系统架构上，离线摘要+在线推理的分离设计降低了Agent的实时计算压力，多任务指令微调策略可增强Agent对多样化推荐场景的适应能力；4）数据处理上，将协同信号转化为自然语言关键词的方法，为Agent融合结构化与非结构化信息提供了新思路。</p>
-]]></content>
-      <categories>
-        <category>推荐系统</category>
-        <category>多模态推荐</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
-      </tags>
-  </entry>
-  <entry>
     <title>语义像不等于共现多：MSCA 的多视图对比对齐</title>
     <url>/article/msca-multi-view-semantic-alignment/</url>
     <content><![CDATA[<blockquote>
@@ -2430,6 +2382,54 @@
 <li><p>数据集：Baby、Sports、Electronics</p>
 </li>
 </ul>
+]]></content>
+      <categories>
+        <category>推荐系统</category>
+        <category>多模态推荐</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>多模态大模型摘要与检索增强序列推荐</title>
+    <url>/article/multimodal-summary-rag-seqrec/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2512.20916">arXiv 2512.20916</a> · 代码：论文未公开</p>
+</blockquote>
+<h2 id="主要贡献"><a href="#主要贡献" class="headerlink" title="主要贡献"></a>主要贡献</h2><p>提出MMSRARec，一种基于多模态大语言模型（MLLM）的序列推荐方法。该方法通过三个核心阶段：1）利用强化学习（RLVR）将多模态物品信息自适应摘要为可解释的关键词；2）通过检索相似用户的历史行为，将协同信号转化为关键词上下文；3）采用多任务学习的参数高效微调（PEFT）对齐MLLM与推荐任务。该方法在三个真实数据集上取得了最优或次优性能，有效平衡了推荐性能、可解释性和推理效率，解决了现有MLLM方法在序列推荐中忽视协同信号、推理成本高和可解释性差的问题。</p>
+<h3 id="创新点"><a href="#创新点" class="headerlink" title="创新点"></a>创新点</h3><ol>
+<li><p>创新点1：首次将物品多模态信息通过MLLM摘要为自然语言关键词，并采用RLVR（含信息损失、重构难度和长度三重奖励）自适应优化摘要策略，替代了不可解释的向量或语义ID。</p>
+</li>
+<li><p>创新点2：受RAG启发，通过传统序列推荐模型（如SASRec）检索行为相似用户，将其后续交互物品的关键词作为协同信号上下文注入MLLM，首次将协同信号以自然语言形式融入语言模型推荐系统。</p>
+</li>
+<li><p>创新点3：设计多任务学习框架，通过构建多种推荐指令和正负样本对比训练，结合LoRA参数高效微调，使MLLM仅需单次推理即可完成推荐，大幅降低计算和时延成本。</p>
+</li>
+</ol>
+<h2 id="方法论"><a href="#方法论" class="headerlink" title="方法论"></a>方法论</h2><p>采用三阶段流水线：1）离线多模态摘要阶段，使用MLLM结合RLVR（GRPO算法）将物品图像和文本摘要为关键词；2）相似用户检索阶段，基于SASRec的ID特征嵌入计算余弦相似度，检索k个相似用户并将其后续交互物品的关键词作为上下文；3）多任务学习阶段，通过PEFT（LoRA）微调MLLM，使用包含正负样本的多种推荐指令进行监督学习，基于首token概率进行推荐。</p>
+<h2 id="Benchmark-与数据集"><a href="#Benchmark-与数据集" class="headerlink" title="Benchmark 与数据集"></a>Benchmark 与数据集</h2><ul>
+<li><p>Microlens</p>
+</li>
+<li><p>Amazon Baby</p>
+</li>
+<li><p>Amazon Games</p>
+</li>
+</ul>
+<h2 id="实验条件"><a href="#实验条件" class="headerlink" title="实验条件"></a>实验条件</h2><ul>
+<li><p><strong>数据与任务设置</strong>：数据集：Microlens、Amazon Baby、Amazon Games；任务：Experiment ## 4.1 Dataset We utilized open-source and real-world datasets from diverse recommendation domains to ensure broad applicability and robust validation: (1) Microlens [18], a micro-video recommendation dataset; (2) Amazon Baby [6], from the ecommerce domain, representing dense purchasing behavior in the baby product category; and (3) Amazon Games [16], which reflects user preferences in the digital goods sector.；划分：8:1:1</p>
+</li>
+<li><p><strong>基线与对照</strong>：Table 3: The Statistics of Datasets <table><tr><td>Dataset</td><td>Microlens</td><td>Amazon Baby</td><td>Amazon Game</td></tr><tr><td>#User</td><td>25411</td><td>41081</td><td>38808</td></tr><tr><td>#Item</td><td>20276</td><td>14393</td><td>13379</td></tr><tr><td>#Interaction</td><td>223263</td><td>400876</td><td>352136</td></tr><tr><td>#Avg Seqlen</td><td>11.35</td><td>13.65</td><td>13.23</td></tr></table> ## 4.2 Experimental Setup To assess the performance of baseline and our proposed method for multimodal sequential recommendations, we utilize HR@5, NDCG@5 and AUC as evaluation metrics.；## 4.3 Baseline To evaluate the efectiveness of our proposed method, we select several mainstream methods for comparison covering four categories of recommendation systems: 1.；## 4.4 Main Results Table 4 presents a comparison between our proposed MMSRARec and baseline methods across three real-world datasets.</p>
+</li>
+<li><p><strong>评价指标</strong>：HR@5、NDCG@5、AUC、HITRATE</p>
+</li>
+<li><p><strong>实现环境与关键参数</strong>：硬件：8×A800；框架：PyTorch</p>
+</li>
+</ul>
+<blockquote>
+<p>实验条件由 Summary 2.0 从解析原文提取；证据锚点：ev-experiment-01。</p>
+</blockquote>
+<h2 id="实验效果"><a href="#实验效果" class="headerlink" title="实验效果"></a>实验效果</h2><p>MMSRARec在三个数据集上均取得最佳或次优结果。在Microlens上HR@5达85.09（次优81.32），AUC达84.36；Amazon Baby上HR@5达81.50（次优77.61），AUC达85.27；Amazon Games上HR@5达83.74（次优79.86），AUC达85.81。相比MLLM-MSR（需6次推理，耗时7.35s），MMSRARec仅需1次推理，耗时0.73s（Qwen2.5VL-7B），性能显著提升。</p>
+<h2 id="对推荐系统-Agent-开发的借鉴"><a href="#对推荐系统-Agent-开发的借鉴" class="headerlink" title="对推荐系统 Agent 开发的借鉴"></a>对推荐系统 Agent 开发的借鉴</h2><p>对推荐Agent开发有重要借鉴价值：1）算法设计上，摘要+检索增强的范式可被Agent用于压缩用户画像和引入外部知识，RLVR奖励设计（信息性、重构性、长度）可指导Agent生成更精准的摘要；2）评估方法上，HR&#x2F;NDCG&#x2F;AUC指标及消融实验设计（分阶段移除组件）可直接复用；3）系统架构上，离线摘要+在线推理的分离设计降低了Agent的实时计算压力，多任务指令微调策略可增强Agent对多样化推荐场景的适应能力；4）数据处理上，将协同信号转化为自然语言关键词的方法，为Agent融合结构化与非结构化信息提供了新思路。</p>
 ]]></content>
       <categories>
         <category>推荐系统</category>
@@ -4567,6 +4567,98 @@
       </tags>
   </entry>
   <entry>
+    <title>新颖性感知智能体检索：用结构化比较替代排名列表</title>
+    <url>/article/paper-2606.22151/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2606.22151">arXiv 2606.22151</a> · PDF：<a href="https://app.notion.com/papers/2606.22151.pdf">本地阅读</a></p>
+</blockquote>
+<p>科研文献搜索长期被当作排序问题处理：给定查询，返回一个按相关性排序的论文列表。但对刚进入一个新领域的研究者来说，真正需要知道的不是“哪些论文相关”，而是“这些论文之间是什么关系”——哪些在解决同一个问题，哪些方法真正不同，以及哪些问题与方法组合尚未被探索。标准检索增强生成（RAG）逐篇独立摘要，恰好丢掉了这种跨论文的比较信号。</p>
+<p>这篇论文把上述需求形式化为“新颖性感知检索”问题，并给出一个原型系统：新颖性感知研究智能体（Novelty-Aware Research Agent）。它的定位是原型系统论文，贡献在于检索架构及其产出的比较工件，而非大规模基准测试。作者在文中反复强调语料规模与评估方式的局限，这一点在阅读结果时需要始终记在心里。</p>
+<p>系统的核心矛盾在于：要支持跨论文比较，就必须把检索输出从“文本片段”转变为“结构化数据”。论文的解法是用六组件流水线强制类型化契约，并在比较阶段操作结构化贡献记录而非原始文本。但结构化也带来代价——端到端延迟约为基线RAG的七倍，且空白矩阵的精度并不高。</p>
+<p>前置条件方面，系统完全运行在一个100篇论文的封闭语料上，不检索开放网络；嵌入使用Sentence-Transformers（all-MiniLM-L6-v2，384维），检索使用FAISS IndexFlatL2精确最近邻；主实验以GPT-4o为骨干，跨模型稳健性分析使用GPT-4o-mini与GPT-4.1。相关性标签由作者本人标注，这是全文最重要的评估边界。</p>
+<h2 id="方法：六组件流水线与三遍比较"><a href="#方法：六组件流水线与三遍比较" class="headerlink" title="方法：六组件流水线与三遍比较"></a>方法：六组件流水线与三遍比较</h2><p>系统由六个顺序组件构成，组件之间通过Pydantic v2定义的类型化契约传递数据。图1展示了端到端数据流：用户查询先被分解与改写，候选论文被检索并排序，在模式约束下抽取结构化贡献记录，三遍比较分别产出重叠、差异化与空白矩阵，最终生成带引用的报告。</p>
+<p><img src="/images/075bbeebe985c5c32f004ab4aefa94a5.png" alt="图1：端到端智能体检索流水线"></p>
+<p>阅读这张图时，建议从左到右跟踪数据形态的变化：最左侧输入是自然语言查询，经过查询分析器后变成2—4条改写查询；中间检索与排序阶段处理的是论文标识与嵌入距离；到了贡献抽取阶段，每篇论文被压成四字段记录（问题陈述、提出方法、关键贡献、声称新颖性）；右侧三遍比较全部在这组统一记录上进行，最终答案生成器再把这些结构化中间产物合成为报告。这张图支撑的核心主张是：比较发生在结构化记录层，而不是原始文本层，因此推理空间有界、输出可审计。</p>
+<p>查询分析器在温度0.3下、受JSON模式约束，把用户查询分解为聚焦的检索意图并生成2—4条改写查询。检索器执行FAISS IndexFlatL2搜索，并带有ReAct式精炼：若满足L2距离小于400阈值的唯一论文少于三篇，智能体就发出一个Thought解释不足，并执行一次Action查询改写，最多重试三次。排序器在温度0.1下对候选论文打相关性分数并返回前5篇。贡献抽取器在温度0.1下用模式引导解码强制四字段记录，模式合规性定义为四个字段均非空且非占位符的论文比例。</p>
+<p>比较智能体是全文的核心贡献，它运行三遍：重叠遍识别共享同一问题表述、数据集或方法家族的论文，返回论文标识与共享元素标签；差异化遍识别每篇论文在方法、范围或声称贡献上的独特之处；空白遍用固定分类法把论文标识映射到规范的问题标签与方法标签，最终的问题×方法矩阵由程序确定性构建，空单元作为检索切片内的候选语料级空白上报。答案生成器在温度0.7下合成逐篇摘要、综合段落与带引用的参考文献列表。</p>
+<p>这里最值得注意的设计选择是空白矩阵的确定性构建。作者明确说明，早期让LLM直接推断空白描述时，会产生跨应用观察而非干净的语料内缺失信号，因此最终版本改为基于固定分类法程序化填充矩阵，系统不要求LLM直接生成最终空白集。这一改动使空白集可复现、可审计，但也把空白质量的上限绑定在分类法粒度上。</p>
+<h2 id="实验：检索质量、结构化能力与空白验证"><a href="#实验：检索质量、结构化能力与空白验证" class="headerlink" title="实验：检索质量、结构化能力与空白验证"></a>实验：检索质量、结构化能力与空白验证</h2><p>实验在100篇智能体AI与检索领域论文构成的语料上进行，每篇论文按摘要、引言、结论切块，共产生300个FAISS向量。三个主查询分别为R1（比较多智能体LLM框架的协作推理）、R2（LLM推理智能体存在哪些评估方法）、R3（比较LLM智能体中的言语强化与角色扮演方法），另有七个扩展查询R4—R10覆盖工具使用、记忆、规划、RAG事实性、单智能体与多智能体对比、幻觉缓解与反思。相关性采用作者标注的四级量表（3为高度相关，0为不相关）。</p>
+<table>
+<thead>
+<tr>
+<th>查询</th>
+<th>P@5</th>
+<th>nDCG@5</th>
+<th>Recall@5</th>
+<th>MRR</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>R1（多智能体）</td>
+<td>1.000</td>
+<td>0.719</td>
+<td>0.455</td>
+<td>1.000</td>
+</tr>
+<tr>
+<td>R2（评估）</td>
+<td>1.000</td>
+<td>0.588</td>
+<td>0.500</td>
+<td>1.000</td>
+</tr>
+<tr>
+<td>R3（言语强化）</td>
+<td>1.000</td>
+<td>0.950</td>
+<td>0.625</td>
+<td>1.000</td>
+</tr>
+<tr>
+<td>平均</td>
+<td>1.000</td>
+<td>0.752</td>
+<td>0.527</td>
+<td>1.000</td>
+</tr>
+</tbody></table>
+<p>与检索基线的对比中，完整排序器在P@5与nDCG@5上均领先：BM25为0.733与0.640，稠密检索为0.667与0.595，混合检索为0.667与0.685，完整排序器为1.000与0.752。作者指出，在扩大后的语料上BM25是更强的基线，缩小了但未消除精度差距；由于完整排序器只输出五篇论文，@10指标对其不适用。</p>
+<p>主结果方面，三个主查询上排序器取得平均Precision@5为1.000、nDCG@5为0.752、Recall@5为0.527、MRR为1.000。作者对此的解读相当克制：P@5饱和只说明排序器避免了明显离题的论文，而非检索问题已被解决；更有信息量的是nDCG@5与Recall@5，其中R2的nDCG@5最低（0.588），说明五篇论文虽都相关，但排序未匹配理想的等级顺序。</p>
+<p>与检索基线的对比中，完整排序器在P@5与nDCG@5上均领先：BM25为0.733与0.640，稠密检索为0.667与0.595，混合检索为0.667与0.685，完整排序器为1.000与0.752。作者指出，在扩大后的语料上BM25是更强的基线，缩小了但未消除精度差距；由于完整排序器只输出五篇论文，@10指标对其不适用。</p>
+<p>查询敏感性是论文最清晰的实证信号。三个主查询的前5集合中没有任何论文同时出现在全部三个集合里，15个排序槽位共检索到12篇不同论文，其中9篇（75%）为查询独占，平均成对Jaccard相似度为0.12，R2与R3完全不共享论文。扩展到十个查询后，这一模式更强：29篇不同论文中18篇为查询独占，平均成对Jaccard相似度为0.115，出现最频繁的论文也只在十个查询中的六个里出现。作者认为这证明排序阶段响应查询语义，而非返回固定语料顺序——这是比较阶段有意义的前提。</p>
+<p>消融方面，论文做了组件消融与改写消融。组件消融显示：基线RAG无任何结构化能力；仅加抽取器可得到四字段记录但无跨论文推理；只有完整系统（含比较智能体）才产出论文级重叠、逐篇差异化与空白矩阵。改写消融中，一条、两条、四条改写查询的平均Recall@5分别为0.493、0.527、0.493，两条改写的微弱收益主要由R2驱动（0.400升至0.500），另外两个查询持平。作者保留改写作为架构特性，认为其价值更可能在大规模语料与稀疏检索条件下显现。</p>
+<p>ReAct循环的稀疏查询压力测试值得单独看。在默认阈值下，五个窄查询上循环全部休眠；在严格阈值下，循环在五个查询中的三个上激活，发出一到两次精炼迭代，并在三次激活中的一次恢复足够覆盖（分页记忆查询从1篇增至6篇）。这说明精炼机制在检索稀疏时确实起作用，同时在语料已提供足够候选时正确保持不激活。</p>
+<p>空白矩阵方面，对三个主查询检索到的论文并集，确定性构建得到7×10矩阵（7个问题类、10个方法家族），70个单元中填充10个，矩阵密度0.143，60个空单元按构造即为候选结构空白。作者从矩阵中采样20个空单元人工标注，12个被判为合理，空白精度0.600；8个非合理案例中4个为间接、3个过宽、1个无意义。作者据此提醒，确定性矩阵可作为语料级缺失信号，但单个空单元应谨慎解读，不能当作对更广文献的确定性断言。</p>
+<p>与基线RAG的对比同时体现能力差异与检索质量差异。基线RAG（检索后直接GPT-4o摘要，无排序器、无结构化抽取、无比较智能体）在3—4秒内产出连贯的多段摘要，但不产出结构化记录、不把重叠关联到具体论文标识、不构建空白矩阵；完整系统约需23秒，延迟增加约七倍，但产出类型化抽取记录、论文级重叠、结构化空白矩阵与可审计的六阶段轨迹。按五项结构化能力计数，完整系统支持5&#x2F;5，基线支持0&#x2F;5。在检索质量上，排序器把平均P@5从0.733提升到1.000，nDCG@5从0.548提升到0.752，Recall@5从0.368提升到0.527。作者特别说明，基线的原始相似度检索与稠密检索器并不等同（前者取前15个块并按首次出现去重到论文），因此两者@5指标不同。</p>
+<p>跨模型稳健性方面，三个骨干都保持查询敏感（Jaccard 0.12—0.20）并保留相对基线RAG的架构能力差距，额外骨干把模式合规性从86.7%提升到100.0%，但检索精度与召回下降（GPT-4o-mini为P@5 0.800、nDCG@5 0.624、R@5 0.410；GPT-4.1为0.800、0.707、0.418）。作者将下降部分归因于作者标注相关性标签覆盖有限——额外骨干检索到AgentTuning、OpenAgents等主题相关但不在原始标注集中的论文，因此只把跨模型实验视为初步稳健性证据。</p>
+<p>扩展的七个查询上，平均P@5为0.971、nDCG@5为0.733、Recall@5为0.472、MRR为1.000；十个查询合计平均P@5为0.980、nDCG@5为0.739、Recall@5为0.489。唯一非满分的R6（规划）中，一个智能体评估基准被排进前5并被判为不相关，作者视其为标签具有区分度的证据。模式合规性在十个查询上平均84.0%，与三个主查询的86.7%接近。</p>
+<p>外部有用性评估由一位未参与系统构建的研究生完成，对三个主查询的输出按1—5打分，且评分是在早期55篇论文版本上收集的。抽取正确性与重叠正确性各得4.00，差异化具体性、空白有用性、整体有用性分别为3.00、3.00、3.33。评分附带两条一致批评：逐篇差异化基本是孤立描述每篇论文，而非显式对比检索集中的其他论文；问题—方法空白若配合更深的方法论分析会比高层标签更有用。作者把这两点列为未来工作目标。</p>
+<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>方法机制上，这篇论文的核心主张是把检索输出从文本片段重构为结构化数据：六组件流水线通过类型化契约把查询分析、ReAct检索、排序、模式引导抽取、三遍比较与答案生成串起来，比较智能体在四字段贡献记录上运行，空白矩阵由固定分类法确定性构建而非LLM直接生成，因此空白集可复现、可审计。</p>
+<p>实验证据上，系统在100篇论文语料上展示了清晰的查询敏感性（三个主查询平均成对Jaccard 0.12，十个查询0.115，29篇论文中18篇查询独占），三个主查询平均P@5为1.000、nDCG@5为0.752、Recall@5为0.527，领先BM25、稠密与混合检索；相对基线RAG支持5&#x2F;5对0&#x2F;5的结构化比较能力，代价是约七倍延迟。</p>
+<p>限制同样明确：语料仅100篇且封闭，相关性标签由作者单人标注，外部有用性评估只有一位评分者且基于早期55篇版本，空白精度仅0.600，跨模型实验下检索精度下降且部分归因于标签覆盖不足。这些边界意味着当前结果应被读作原型可行性证据，而非基准级结论。</p>
+<p>可迁移的设计启示是：当任务需要跨文档比较而非单文档摘要时，应把检索结果当作一个小型结构化数据库来对待，用模式约束在抽取阶段统一输入形态，并把最关键的判断（这里是空白判定）做成确定性计算而非生成文本——这样即使生成模型更换，比较结论仍可复现、可审计。</p>
+<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
+<li><p>Shou-Tzu Han. Novelty-Aware Agentic Retrieval: Comparing Research Contributions Through Structured Multi-Step Reasoning. arXiv:2606.22151. <a href="https://arxiv.org/abs/2606.22151">https://arxiv.org/abs/2606.22151</a></p>
+</li>
+<li><p>Lewis et al. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. arXiv:2005.11401. <a href="https://arxiv.org/abs/2005.11401">https://arxiv.org/abs/2005.11401</a></p>
+</li>
+<li><p>Yao et al. ReAct: Synergizing Reasoning and Acting in Language Models. arXiv:2210.03629. <a href="https://arxiv.org/abs/2210.03629">https://arxiv.org/abs/2210.03629</a></p>
+</li>
+<li><p>Willard &amp; Louf. Efficient Guided Generation for Large Language Models. arXiv:2307.09702. <a href="https://arxiv.org/abs/2307.09702">https://arxiv.org/abs/2307.09702</a></p>
+</li>
+<li><p>Asai et al. Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection. arXiv:2310.11511. <a href="https://arxiv.org/abs/2310.11511">https://arxiv.org/abs/2310.11511</a></p>
+</li>
+</ul>
+]]></content>
+      <categories>
+        <category>推荐系统</category>
+        <category>论文速递</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+      </tags>
+  </entry>
+  <entry>
     <title>OPD-Evolver：通过在线策略蒸馏培育整体性智能体进化器</title>
     <url>/article/paper-2606.17628/</url>
     <content><![CDATA[<p><a href="https://arxiv.org/pdf/2606.17628.pdf">论文链接</a></p>
@@ -4734,98 +4826,6 @@
         <tag>experience lifecycle</tag>
         <tag>self-evolving agents</tag>
         <tag>outcome-calibrated attribution</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>新颖性感知智能体检索：用结构化比较替代排名列表</title>
-    <url>/article/paper-2606.22151/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2606.22151">arXiv 2606.22151</a> · PDF：<a href="https://app.notion.com/papers/2606.22151.pdf">本地阅读</a></p>
-</blockquote>
-<p>科研文献搜索长期被当作排序问题处理：给定查询，返回一个按相关性排序的论文列表。但对刚进入一个新领域的研究者来说，真正需要知道的不是“哪些论文相关”，而是“这些论文之间是什么关系”——哪些在解决同一个问题，哪些方法真正不同，以及哪些问题与方法组合尚未被探索。标准检索增强生成（RAG）逐篇独立摘要，恰好丢掉了这种跨论文的比较信号。</p>
-<p>这篇论文把上述需求形式化为“新颖性感知检索”问题，并给出一个原型系统：新颖性感知研究智能体（Novelty-Aware Research Agent）。它的定位是原型系统论文，贡献在于检索架构及其产出的比较工件，而非大规模基准测试。作者在文中反复强调语料规模与评估方式的局限，这一点在阅读结果时需要始终记在心里。</p>
-<p>系统的核心矛盾在于：要支持跨论文比较，就必须把检索输出从“文本片段”转变为“结构化数据”。论文的解法是用六组件流水线强制类型化契约，并在比较阶段操作结构化贡献记录而非原始文本。但结构化也带来代价——端到端延迟约为基线RAG的七倍，且空白矩阵的精度并不高。</p>
-<p>前置条件方面，系统完全运行在一个100篇论文的封闭语料上，不检索开放网络；嵌入使用Sentence-Transformers（all-MiniLM-L6-v2，384维），检索使用FAISS IndexFlatL2精确最近邻；主实验以GPT-4o为骨干，跨模型稳健性分析使用GPT-4o-mini与GPT-4.1。相关性标签由作者本人标注，这是全文最重要的评估边界。</p>
-<h2 id="方法：六组件流水线与三遍比较"><a href="#方法：六组件流水线与三遍比较" class="headerlink" title="方法：六组件流水线与三遍比较"></a>方法：六组件流水线与三遍比较</h2><p>系统由六个顺序组件构成，组件之间通过Pydantic v2定义的类型化契约传递数据。图1展示了端到端数据流：用户查询先被分解与改写，候选论文被检索并排序，在模式约束下抽取结构化贡献记录，三遍比较分别产出重叠、差异化与空白矩阵，最终生成带引用的报告。</p>
-<p><img src="/images/075bbeebe985c5c32f004ab4aefa94a5.png" alt="图1：端到端智能体检索流水线"></p>
-<p>阅读这张图时，建议从左到右跟踪数据形态的变化：最左侧输入是自然语言查询，经过查询分析器后变成2—4条改写查询；中间检索与排序阶段处理的是论文标识与嵌入距离；到了贡献抽取阶段，每篇论文被压成四字段记录（问题陈述、提出方法、关键贡献、声称新颖性）；右侧三遍比较全部在这组统一记录上进行，最终答案生成器再把这些结构化中间产物合成为报告。这张图支撑的核心主张是：比较发生在结构化记录层，而不是原始文本层，因此推理空间有界、输出可审计。</p>
-<p>查询分析器在温度0.3下、受JSON模式约束，把用户查询分解为聚焦的检索意图并生成2—4条改写查询。检索器执行FAISS IndexFlatL2搜索，并带有ReAct式精炼：若满足L2距离小于400阈值的唯一论文少于三篇，智能体就发出一个Thought解释不足，并执行一次Action查询改写，最多重试三次。排序器在温度0.1下对候选论文打相关性分数并返回前5篇。贡献抽取器在温度0.1下用模式引导解码强制四字段记录，模式合规性定义为四个字段均非空且非占位符的论文比例。</p>
-<p>比较智能体是全文的核心贡献，它运行三遍：重叠遍识别共享同一问题表述、数据集或方法家族的论文，返回论文标识与共享元素标签；差异化遍识别每篇论文在方法、范围或声称贡献上的独特之处；空白遍用固定分类法把论文标识映射到规范的问题标签与方法标签，最终的问题×方法矩阵由程序确定性构建，空单元作为检索切片内的候选语料级空白上报。答案生成器在温度0.7下合成逐篇摘要、综合段落与带引用的参考文献列表。</p>
-<p>这里最值得注意的设计选择是空白矩阵的确定性构建。作者明确说明，早期让LLM直接推断空白描述时，会产生跨应用观察而非干净的语料内缺失信号，因此最终版本改为基于固定分类法程序化填充矩阵，系统不要求LLM直接生成最终空白集。这一改动使空白集可复现、可审计，但也把空白质量的上限绑定在分类法粒度上。</p>
-<h2 id="实验：检索质量、结构化能力与空白验证"><a href="#实验：检索质量、结构化能力与空白验证" class="headerlink" title="实验：检索质量、结构化能力与空白验证"></a>实验：检索质量、结构化能力与空白验证</h2><p>实验在100篇智能体AI与检索领域论文构成的语料上进行，每篇论文按摘要、引言、结论切块，共产生300个FAISS向量。三个主查询分别为R1（比较多智能体LLM框架的协作推理）、R2（LLM推理智能体存在哪些评估方法）、R3（比较LLM智能体中的言语强化与角色扮演方法），另有七个扩展查询R4—R10覆盖工具使用、记忆、规划、RAG事实性、单智能体与多智能体对比、幻觉缓解与反思。相关性采用作者标注的四级量表（3为高度相关，0为不相关）。</p>
-<table>
-<thead>
-<tr>
-<th>查询</th>
-<th>P@5</th>
-<th>nDCG@5</th>
-<th>Recall@5</th>
-<th>MRR</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>R1（多智能体）</td>
-<td>1.000</td>
-<td>0.719</td>
-<td>0.455</td>
-<td>1.000</td>
-</tr>
-<tr>
-<td>R2（评估）</td>
-<td>1.000</td>
-<td>0.588</td>
-<td>0.500</td>
-<td>1.000</td>
-</tr>
-<tr>
-<td>R3（言语强化）</td>
-<td>1.000</td>
-<td>0.950</td>
-<td>0.625</td>
-<td>1.000</td>
-</tr>
-<tr>
-<td>平均</td>
-<td>1.000</td>
-<td>0.752</td>
-<td>0.527</td>
-<td>1.000</td>
-</tr>
-</tbody></table>
-<p>与检索基线的对比中，完整排序器在P@5与nDCG@5上均领先：BM25为0.733与0.640，稠密检索为0.667与0.595，混合检索为0.667与0.685，完整排序器为1.000与0.752。作者指出，在扩大后的语料上BM25是更强的基线，缩小了但未消除精度差距；由于完整排序器只输出五篇论文，@10指标对其不适用。</p>
-<p>主结果方面，三个主查询上排序器取得平均Precision@5为1.000、nDCG@5为0.752、Recall@5为0.527、MRR为1.000。作者对此的解读相当克制：P@5饱和只说明排序器避免了明显离题的论文，而非检索问题已被解决；更有信息量的是nDCG@5与Recall@5，其中R2的nDCG@5最低（0.588），说明五篇论文虽都相关，但排序未匹配理想的等级顺序。</p>
-<p>与检索基线的对比中，完整排序器在P@5与nDCG@5上均领先：BM25为0.733与0.640，稠密检索为0.667与0.595，混合检索为0.667与0.685，完整排序器为1.000与0.752。作者指出，在扩大后的语料上BM25是更强的基线，缩小了但未消除精度差距；由于完整排序器只输出五篇论文，@10指标对其不适用。</p>
-<p>查询敏感性是论文最清晰的实证信号。三个主查询的前5集合中没有任何论文同时出现在全部三个集合里，15个排序槽位共检索到12篇不同论文，其中9篇（75%）为查询独占，平均成对Jaccard相似度为0.12，R2与R3完全不共享论文。扩展到十个查询后，这一模式更强：29篇不同论文中18篇为查询独占，平均成对Jaccard相似度为0.115，出现最频繁的论文也只在十个查询中的六个里出现。作者认为这证明排序阶段响应查询语义，而非返回固定语料顺序——这是比较阶段有意义的前提。</p>
-<p>消融方面，论文做了组件消融与改写消融。组件消融显示：基线RAG无任何结构化能力；仅加抽取器可得到四字段记录但无跨论文推理；只有完整系统（含比较智能体）才产出论文级重叠、逐篇差异化与空白矩阵。改写消融中，一条、两条、四条改写查询的平均Recall@5分别为0.493、0.527、0.493，两条改写的微弱收益主要由R2驱动（0.400升至0.500），另外两个查询持平。作者保留改写作为架构特性，认为其价值更可能在大规模语料与稀疏检索条件下显现。</p>
-<p>ReAct循环的稀疏查询压力测试值得单独看。在默认阈值下，五个窄查询上循环全部休眠；在严格阈值下，循环在五个查询中的三个上激活，发出一到两次精炼迭代，并在三次激活中的一次恢复足够覆盖（分页记忆查询从1篇增至6篇）。这说明精炼机制在检索稀疏时确实起作用，同时在语料已提供足够候选时正确保持不激活。</p>
-<p>空白矩阵方面，对三个主查询检索到的论文并集，确定性构建得到7×10矩阵（7个问题类、10个方法家族），70个单元中填充10个，矩阵密度0.143，60个空单元按构造即为候选结构空白。作者从矩阵中采样20个空单元人工标注，12个被判为合理，空白精度0.600；8个非合理案例中4个为间接、3个过宽、1个无意义。作者据此提醒，确定性矩阵可作为语料级缺失信号，但单个空单元应谨慎解读，不能当作对更广文献的确定性断言。</p>
-<p>与基线RAG的对比同时体现能力差异与检索质量差异。基线RAG（检索后直接GPT-4o摘要，无排序器、无结构化抽取、无比较智能体）在3—4秒内产出连贯的多段摘要，但不产出结构化记录、不把重叠关联到具体论文标识、不构建空白矩阵；完整系统约需23秒，延迟增加约七倍，但产出类型化抽取记录、论文级重叠、结构化空白矩阵与可审计的六阶段轨迹。按五项结构化能力计数，完整系统支持5&#x2F;5，基线支持0&#x2F;5。在检索质量上，排序器把平均P@5从0.733提升到1.000，nDCG@5从0.548提升到0.752，Recall@5从0.368提升到0.527。作者特别说明，基线的原始相似度检索与稠密检索器并不等同（前者取前15个块并按首次出现去重到论文），因此两者@5指标不同。</p>
-<p>跨模型稳健性方面，三个骨干都保持查询敏感（Jaccard 0.12—0.20）并保留相对基线RAG的架构能力差距，额外骨干把模式合规性从86.7%提升到100.0%，但检索精度与召回下降（GPT-4o-mini为P@5 0.800、nDCG@5 0.624、R@5 0.410；GPT-4.1为0.800、0.707、0.418）。作者将下降部分归因于作者标注相关性标签覆盖有限——额外骨干检索到AgentTuning、OpenAgents等主题相关但不在原始标注集中的论文，因此只把跨模型实验视为初步稳健性证据。</p>
-<p>扩展的七个查询上，平均P@5为0.971、nDCG@5为0.733、Recall@5为0.472、MRR为1.000；十个查询合计平均P@5为0.980、nDCG@5为0.739、Recall@5为0.489。唯一非满分的R6（规划）中，一个智能体评估基准被排进前5并被判为不相关，作者视其为标签具有区分度的证据。模式合规性在十个查询上平均84.0%，与三个主查询的86.7%接近。</p>
-<p>外部有用性评估由一位未参与系统构建的研究生完成，对三个主查询的输出按1—5打分，且评分是在早期55篇论文版本上收集的。抽取正确性与重叠正确性各得4.00，差异化具体性、空白有用性、整体有用性分别为3.00、3.00、3.33。评分附带两条一致批评：逐篇差异化基本是孤立描述每篇论文，而非显式对比检索集中的其他论文；问题—方法空白若配合更深的方法论分析会比高层标签更有用。作者把这两点列为未来工作目标。</p>
-<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>方法机制上，这篇论文的核心主张是把检索输出从文本片段重构为结构化数据：六组件流水线通过类型化契约把查询分析、ReAct检索、排序、模式引导抽取、三遍比较与答案生成串起来，比较智能体在四字段贡献记录上运行，空白矩阵由固定分类法确定性构建而非LLM直接生成，因此空白集可复现、可审计。</p>
-<p>实验证据上，系统在100篇论文语料上展示了清晰的查询敏感性（三个主查询平均成对Jaccard 0.12，十个查询0.115，29篇论文中18篇查询独占），三个主查询平均P@5为1.000、nDCG@5为0.752、Recall@5为0.527，领先BM25、稠密与混合检索；相对基线RAG支持5&#x2F;5对0&#x2F;5的结构化比较能力，代价是约七倍延迟。</p>
-<p>限制同样明确：语料仅100篇且封闭，相关性标签由作者单人标注，外部有用性评估只有一位评分者且基于早期55篇版本，空白精度仅0.600，跨模型实验下检索精度下降且部分归因于标签覆盖不足。这些边界意味着当前结果应被读作原型可行性证据，而非基准级结论。</p>
-<p>可迁移的设计启示是：当任务需要跨文档比较而非单文档摘要时，应把检索结果当作一个小型结构化数据库来对待，用模式约束在抽取阶段统一输入形态，并把最关键的判断（这里是空白判定）做成确定性计算而非生成文本——这样即使生成模型更换，比较结论仍可复现、可审计。</p>
-<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
-<li><p>Shou-Tzu Han. Novelty-Aware Agentic Retrieval: Comparing Research Contributions Through Structured Multi-Step Reasoning. arXiv:2606.22151. <a href="https://arxiv.org/abs/2606.22151">https://arxiv.org/abs/2606.22151</a></p>
-</li>
-<li><p>Lewis et al. Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. arXiv:2005.11401. <a href="https://arxiv.org/abs/2005.11401">https://arxiv.org/abs/2005.11401</a></p>
-</li>
-<li><p>Yao et al. ReAct: Synergizing Reasoning and Acting in Language Models. arXiv:2210.03629. <a href="https://arxiv.org/abs/2210.03629">https://arxiv.org/abs/2210.03629</a></p>
-</li>
-<li><p>Willard &amp; Louf. Efficient Guided Generation for Large Language Models. arXiv:2307.09702. <a href="https://arxiv.org/abs/2307.09702">https://arxiv.org/abs/2307.09702</a></p>
-</li>
-<li><p>Asai et al. Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection. arXiv:2310.11511. <a href="https://arxiv.org/abs/2310.11511">https://arxiv.org/abs/2310.11511</a></p>
-</li>
-</ul>
-]]></content>
-      <categories>
-        <category>推荐系统</category>
-        <category>论文速递</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
       </tags>
   </entry>
   <entry>
@@ -5250,156 +5250,6 @@
       </tags>
   </entry>
   <entry>
-    <title>CoSA：用计算顺序掩码把代理与内核焊在一起，128K 注意力加速 4.93 倍</title>
-    <url>/article/paper-2607.25291/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2607.25291">arXiv 2607.25291</a> · 代码：<a href="https://github.com/Tencent/AngelSlim">GitHub</a> · 代码：<a href="https://github.com/mit-hanlab/Block-Sparse-Attention">GitHub</a> · PDF：<a href="https://app.notion.com/papers/2607.25291.pdf">本地阅读</a></p>
-</blockquote>
-<p>长上下文推理的成本几乎全部压在自注意力的二次项上。RAG、智能体系统与深度推理任务把输入推到 128K 甚至更长，预填充阶段每个查询块都要与所有键块做 QK 乘法，延迟随长度平方增长。块稀疏注意力因此成为最直接的工程解法：用一个廉价代理在线估计哪些查询-键块重要，只计算被选中的块。</p>
-<p>但这条路线有一个被普遍低估的裂缝。代理在中等预算下相当可靠，预算一旦收紧，它就会漏掉真正显著的块；而内核只是机械地消费一张二值掩码，对代理的错误没有任何补救能力。论文把这一现象归结为代理与后端之间的“脱节”，并指出它才是稀疏度继续下探时精度崩塌的根本瓶颈。</p>
-<p>CoSA 的出发点不是换一个更准的代理，也不是单独优化内核，而是让两者共享同一个接口。它用一张“计算顺序掩码”替代传统的二值掩码：代理不仅决定保留哪些块，还规定内核以什么顺序访问这些块；内核则通过页表重映射把顺序变成物理执行，并利用在线 Softmax 的精确统计做第二级稀疏。代理塑造内核的执行顺序，内核消费代理的掩码驱动稀疏，这就是论文所说的代理-内核协同设计。</p>
-<p>这一设计成立的前提是两条被论文明确论证的性质：代理保真度随预算变化，中等预算下可信、激进预算下不可信；以及在线 Softmax 对块访问顺序不变，因此重排块不会改变输出。前者说明第一阶段必须保留一个中等预算，后者说明“规定访问顺序”在数学上是安全的。部署条件也随之明确：方法无需训练，只稀疏化预填充阶段，解码保持密集，并且依赖分页 KV 缓存来实施页级重映射。</p>
-<h2 id="方法：计算顺序掩码如何桥接代理与内核"><a href="#方法：计算顺序掩码如何桥接代理与内核" class="headerlink" title="方法：计算顺序掩码如何桥接代理与内核"></a>方法：计算顺序掩码如何桥接代理与内核</h2><p>CoSA 是两阶段、无训练的块稀疏注意力。第一阶段由内核感知代理 KAP 在中等预算下完成块选择并输出有序掩码；第二阶段由有序跳跃内核 OSK 消费该掩码，先物理跳过未选中页，再在保留块上依据精确 logits 做内核内跳跃。两阶段之间唯一的通信量就是那张掩码。</p>
-<p><img src="/images/ccd2f4b38d82c45a924cd5a3bc5c4d5d.png" alt="CoSA 总览：左侧 KAP 生成带 HRM 标志的计算顺序掩码，右侧 OSK 通过 KV 页重映射消费该掩码，产生掩码跳过、内核内跳过与完整计算三种块模式"></p>
-<p>读这张图可以从左往右看。左侧是代理侧：KAP 对每个块估计一个重要性分数，同时产出一个 HRM 标志，二者合并成计算顺序掩码，HRM 块被排在最前面。右侧是内核侧：OSK 拿到这张有序掩码后，通过 KV 页重映射直接跳到下一个保留页，于是每个块落入三种模式之一——被掩码跳过、在内核内被跳过、或完整计算。这张图支撑的核心主张是：掩码不再只是“保留&#x2F;丢弃”的二元判断，而是携带了执行顺序，代理的决策因此能改变内核的实际行为。</p>
-<p>KAP 的评分流程刻意围绕“激进稀疏下的失败”和“跳跃保守性”来设计。它先对查询和键做步长下采样，计算近似分数，再对每个键块做 MaxPool、对每个采样查询行做 MaxNorm。MaxPool 保留块内的行最大值信息，MaxNorm 把分数转成相对排序贡献，这两步直接对应后面要解决的保守性问题。随后对采样查询行求和得到块重要性分数，同时用“该行最大值是否落在该键块”定义 HRM 标志。</p>
-<p>排序阶段是 KAP 的关键动作。对每个查询块，它把候选键块按 HRM 标志分成两组，组内按分数降序排列，再把 HRM 组整体放在前面拼接，最后用 Top-p 在中等预算下截断，得到保留块及其访问次序。与只输出 0&#x2F;1 掩码的传统代理不同，KAP 的掩码同时编码了“哪些块存活”和“以什么顺序被访问”。</p>
-<p>OSK 则把这张掩码变成物理执行。它支持任意顺序的页访问：直接接收 KAP 输出的有序块 ID 列表，在分页 KV 缓存上做页级重映射，跳过未选中页，而不是像逻辑掩码那样仍然遍历每个块、只是不计算。在保留块上，它继续用在线 Softmax 的精确 logits 执行阈值跳跃，阈值形式为 Δ&#x2F;N，其中 Δ 是随上下文长度自适应的跳跃尺度。内核实现上，两个消费者 warp 组各处理 64 行查询、联合覆盖一个 128 行查询 tile，把各自的跳过谓词合并成 tile 级决策，复用在线 Softmax 已维护的行最大值，不引入额外分数计算或全局内存流量。</p>
-<p>顺序在这里不是装饰。由于在线 Softmax 对块访问顺序不变，重排值累加不会改变输出；而把 HRM 块前置能让运行最大值更早逼近全局最大值，后续块因此更容易被判定为可跳过。代理侧的顺序安排与内核侧的跳跃规则由此互相成全，这正是协同设计区别于“代理+现成内核”的地方。</p>
-<h2 id="实验：更低预算下的精度与加速"><a href="#实验：更低预算下的精度与加速" class="headerlink" title="实验：更低预算下的精度与加速"></a>实验：更低预算下的精度与加速</h2><p>实验覆盖两个骨干与两个长上下文基准。RULER 是 4K 到 128K 的合成任务，LongBench-v2 是真实世界深度理解与推理任务，并区分直接作答与带思维链两种模式。基线包括 MInference、FlexPrefill、XAttention 三种强块稀疏方法，以及 FlashAttention-2 全注意力基线。所有精度与速度测量在 NVIDIA H20 节点上完成，逻辑块大小为 128 token，仅稀疏化预填充。</p>
-<p>RULER 主结果如下。CoSA 在两个骨干上都以最低预算取得稀疏方法中的最佳平均准确率，并且与全注意力的差距很小。</p>
-<p>最值得注意的不是平均值，而是差距随长度的演化。短上下文下所有方法都贴近全注意力，稀疏几乎免费；到 128K 时，Qwen3-8B 上最强基线已经落后数个百分点，CoSA 仍是稀疏方法中最强的。Llama-3.1-8B 上 CoSA 的 128K 准确率为 71.82，低于全注意力的 73.84，也低于 MInference 的 71.60 之外的若干基线在个别长度上的表现，说明它并非在每个长度点都占优，优势主要体现在平均与预算的组合上。</p>
-<p>LongBench-v2 的结果进一步检验推理场景。CoSA 在两个骨干、两种模式下都取得稀疏方法最佳平均，且预算最低。</p>
-<p>这里有一个需要如实指出的例外：Llama-3.1-8B 上 MInference 的平均准确率 30.72 略高于 CoSA 的 30.96 之下的部分子项表现并不一致，CoSA 的平均值 30.96 仍是稀疏方法最高，但优势幅度明显小于 Qwen3-8B。带思维链模式下 CoSA 同样保持稀疏方法最佳，说明稀疏预填充没有破坏推理模型依赖的长思维链。</p>
-<p>消融实验从 XAttention 风格的二值掩码基线出发，逐步加入 KAP、内核内跳跃与页重映射。</p>
-<p>逐步看，KAP 在两个骨干上都提升了准确率，说明有序掩码找回了二值代理容易丢弃的显著块。单独打开内核内跳跃时，Qwen3-8B 上准确率反而下降 0.44，Llama-3.1-8B 上提升收窄，这是保守跳跃规则在缺少顺序配合时的代价。最后加入页重映射，趋势反转：Qwen3-8B 回升到 33.45，Llama-3.1-8B 达到 30.86，相比 Base 提升 3.03 个百分点，同时预算从 35% 降到 17%。这组数字支撑的结论是，代理侧排序与内核侧跳跃只有一起作用时才划算。</p>
-<p>效率方面，CoSA 在 4K 长度即已出现 1.11 倍注意力加速，是唯一在 4K 就加速的方法；随长度增长优势扩大，128K 下达到 4.93 倍注意力加速，端到端 TTFT 加速 2.53 倍，且在每个评估长度上都领先基线。4K 处端到端没有性能退化。</p>
-<p><img src="/images/08a9e4bd7c55dd0a05e2a51feceb6065.png" alt="不同 Stage-1 预算与跳跃尺度下的重映射扫描：上排为 PPL，下排为内核内跳过比例，重映射在固定 Δ 下跳过更多块，在匹配跳过比例下 PPL 更低"></p>
-<p>这张图用于分析重映射本身的作用，而不是主精度。每一列固定一个 Stage-1 预算，上排横轴是跳跃尺度 Δ、纵轴是 PPL，下排是同一扫描下的内核内跳过比例。阅读顺序是先看单列内 Δ 缩小时 PPL 如何平滑下降，再看同一 Δ 下带重映射与不带重映射的曲线分离。它支撑的主张是：Δ 是一个行为良好的旋钮，而重映射在匹配跳过比例下取得更低 PPL，等价地在可比 PPL 下取得更高跳过比例；这一优势在多个 Stage-1 预算下持续存在，说明它不是绑定在单一工作点上的偶然现象。</p>
-<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>CoSA 的机制可以概括为一句话：用一张携带顺序的计算顺序掩码，把代理的块选择与内核的页级执行焊在一起。KAP 在中等预算下选出块并按 HRM 优先排序，OSK 通过 KV 页重映射物理跳页，再用精确在线 Softmax 统计做第二级跳跃，顺序不变性保证重排不改变输出。实验上，它在 RULER 与 LongBench-v2 上以 22%、15%、17% 这类最低预算取得稀疏方法最佳平均准确率，128K 下注意力加速 4.93 倍、TTFT 加速 2.53 倍，消融显示完整组合相比二值基线在 Llama-3.1-8B 上提升 3.03 个百分点并降低 18% 预算。</p>
-<p>边界同样清楚。方法只稀疏化预填充，解码仍为密集，论文把扩展到解码列为未来工作；精度优势并非在每个长度点、每个骨干上都一致，Llama-3.1-8B 上部分基线在个别长度仍有竞争力；Δ 与 Top-p 需要按模型校准，Llama 的 p 值甚至是离线按长度标定的，这带来部署时的调参成本。</p>
-<p>可迁移的设计启示在于接口而非某个模块：当上游的粗筛与下游的执行器各自优化却共享一张信息贫乏的掩码时，把“顺序”这类执行信息写进接口，往往比替换任一模块更能释放联合收益。这一思路对需要多阶段稀疏化的检索、记忆访问与内核调度系统同样适用。</p>
-<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
-<li><p>Xue, Y., Niu, L., Liu, H., Liu, S., Shao, H., Liu, W., Yu, G., Zhu, J., Zhang, J. CoSA: Accelerating Long-Context Inference via Proxy-Kernel Co-Designed Sparse Attention. arXiv:2607.25291. <a href="https://arxiv.org/abs/2607.25291">https://arxiv.org/abs/2607.25291</a> · 代码：<a href="https://github.com/Tencent/AngelSlim">https://github.com/Tencent/AngelSlim</a></p>
-</li>
-<li><p>Jiang, H. et al. MInference: Accelerating Long-Context LLM Inference with Dynamic Sparse Attention. 2024.</p>
-</li>
-<li><p>Lai, X. et al. FlexPrefill: A Context-Aware Sparse Attention Mechanism for Efficient Long-Sequence Inference. 2025.</p>
-</li>
-<li><p>Xu, R. et al. XAttention: Block Sparse Attention with Antidiagonal Scoring. 2025.</p>
-</li>
-<li><p>Yuan, J. et al. BLASST: Skipping Softmax Logits inside FlashAttention. 2025.</p>
-</li>
-<li><p>Guo, Q. et al. Block-Sparse-Attention: Efficient Prefilling with Arbitrary Block Masks. 2024. 代码：<a href="https://github.com/mit-hanlab/Block-Sparse-Attention">https://github.com/mit-hanlab/Block-Sparse-Attention</a></p>
-</li>
-</ul>
-]]></content>
-      <categories>
-        <category>推荐系统</category>
-        <category>论文速递</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>量化尺度不必守硬件规矩：FOCUS 如何把 FP4 精度拉回 FP16</title>
-    <url>/article/paper-2608.01847/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2608.01847">arXiv 2608.01847</a> · 代码：<a href="https://github.com/tencent/AngelSlim">GitHub &#x2F; AngelSlim</a> · PDF：<a href="https://app.notion.com/papers/2608.01847.pdf">本地阅读</a></p>
-</blockquote>
-<p>大语言模型进入部署阶段后，显存占用、带宽和矩阵乘成本往往比模型本身是否“足够聪明”更先成为瓶颈。FP4 把权重和激活压到 4 bit，MXFP4、NVFP4 又得到新一代加速器的原生支持，因此 W4A4 已经不只是学术上的极低比特实验，而是一条很现实的部署路线。</p>
-<p>问题在于，FP4 能表示的数值十分有限。MXFP4 每 32 个元素共享一个 E8M0 尺度，NVFP4 每 16 个元素共享一个 E4M3 尺度；尺度本身也被压缩后，一个不合适的取值就可能让整块权重落入错误的舍入区间。已有工作会搜索尺度、调整舍入，或者用 Hadamard 旋转重塑分布，但前者通常依赖局部规则，后者又可能增加在线变换和框架适配成本。</p>
-<p>FOCUS 来自上海交通大学与腾讯。截至本文整理时，它仍是一篇 arXiv 预印本，不能把它写成已经获得会议背书的定论；但它切中的问题很前沿：<strong>在硬件原生 FP4 已经出现后，怎样让训练后量化真正利用这种格式，而不是再为推理引入一套额外变换。</strong>代码放进了腾讯的 AngelSlim 工具库，也让这项工作不只停留在公式层面。</p>
-<p>论文研究的核心问题可以压缩成一句话：<strong>量化时用来“除”的尺度，与推理时用来“乘回来”的尺度，真的必须是同一个数吗？</strong></p>
-<p>FOCUS 的前置条件也很明确：它是一种训练后量化方法，原始模型权重保持冻结，只用少量校准数据学习尺度；激活仍然动态量化；最终部署物必须保持标准 MXFP4 或 NVFP4 格式。也就是说，它要优化精度，但不能把成本转嫁到在线推理阶段。</p>
-<hr>
-<h2 id="方法：把离线量化尺度从硬件约束里释放出来"><a href="#方法：把离线量化尺度从硬件约束里释放出来" class="headerlink" title="方法：把离线量化尺度从硬件约束里释放出来"></a>方法：把离线量化尺度从硬件约束里释放出来</h2><h3 id="先分清两个尺度的职责"><a href="#先分清两个尺度的职责" class="headerlink" title="先分清两个尺度的职责"></a>先分清两个尺度的职责</h3><p>标准 FP4 量化通常把一个尺度同时用于两步：</p>
-<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">FP16 权重 ÷ S_q  →  FP4 权重</span><br><span class="line">FP4 权重 × S_dq  →  反量化权重</span><br></pre></td></tr></table></figure>
-
-<p><code>S_q</code> 决定一个 FP16 数值会被分配到哪个 FP4 格点；<code>S_dq</code> 决定推理时怎样把这个格点还原到实际数值范围。传统做法令 <code>S_q = S_dq</code>，于是二者一起服从硬件规定的低精度格式和块大小。</p>
-<p><img src="/images/7aa53f08b7ebb4a8bf59c675858719ca.png" alt="标准 FP4 将两个尺度绑定，FOCUS 只保留反量化尺度的硬件约束"></p>
-<p>这张图真正要看的不是英文流程，而是上下两行锁的变化。上半部分里，<code>S_q</code> 和 <code>S_dq</code> 被绑在一起：两边都只能使用 E8M0&#x2F;E4M3 精度，也只能按 32&#x2F;16 个元素共享尺度。下半部分里，FOCUS 仍让 <code>S_dq</code> 遵守硬件规则，却打开了 <code>S_q</code> 左侧的锁。</p>
-<p>原因很直接：模型部署时只需要保存 FP4 权重和 <code>S_dq</code>；<code>S_q</code> 只在离线生成 FP4 权重时出现，量化结束后就会被丢弃。既然它不会进入推理图，就没有必要提前替硬件背负限制。</p>
-<h3 id="端到端尺度学习基线"><a href="#端到端尺度学习基线" class="headerlink" title="端到端尺度学习基线"></a>端到端尺度学习基线</h3><p>FOCUS 先建立一个朴素但重要的基线：冻结全部模型权重，只维护一份 FP16 的可学习块尺度；前向计算时再把尺度临时量化成 E8M0 或 E4M3，并通过直通估计器（STE）传递梯度。优化目标采用 KL-Top 蒸馏损失，让量化模型的输出接近 FP16 教师模型。</p>
-<p>这一步已经比 absmax 或逐层 MSE 搜索更强，因为所有层的尺度由最终任务损失共同调整。不过，前向阶段的尺度仍要落到离散低精度格点，优化空间会出现明显台阶；量化和反量化仍共享同一粒度，也无法处理一个硬件块内部的分布差异。</p>
-<h3 id="CRS：保留联系，但放松精度耦合"><a href="#CRS：保留联系，但放松精度耦合" class="headerlink" title="CRS：保留联系，但放松精度耦合"></a>CRS：保留联系，但放松精度耦合</h3><p>完全让 <code>S_q</code> 和 <code>S_dq</code> 各学各的看似最自由，论文实验却发现两组梯度容易互相冲突，训练会振荡。Coupled-Relaxation Scaling（CRS）的处理更克制：给每个块增加一个初始化为 1 的全精度系数 <code>c_i</code>：</p>
-<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">S_q = S_dq × c_i</span><br></pre></td></tr></table></figure>
-
-<p><code>S_dq</code> 仍然是硬件可执行的 E8M0&#x2F;E4M3 数值，<code>c_i</code> 则在连续空间里微调量化边界。这样既保留两种尺度之间的锚点，又避免 <code>S_q</code> 被困在离散硬件格式中。优化真正改变的是“每个权重最终选中哪个 FP4 格点”，而不是在部署模型里偷偷加入一个新算子。</p>
-<h3 id="DGS：反量化按硬件块，量化按更小子块"><a href="#DGS：反量化按硬件块，量化按更小子块" class="headerlink" title="DGS：反量化按硬件块，量化按更小子块"></a>DGS：反量化按硬件块，量化按更小子块</h3><p>CRS 解决了精度约束，Dual-Granularity Scaling（DGS）继续解决粒度约束。一个 MXFP4 块有 32 个元素，FOCUS 把它划成 4 个 8 元素子块；一个 NVFP4 块有 16 个元素，则划成 2 个 8 元素子块。每个子块拥有自己的 <code>c_i^k</code>，但整个硬件块仍共享同一个 <code>S_dq</code>。</p>
-<p><img src="/images/5d354b051c5b0f7abaa7e1e652c61afb.png" alt="NVFP4 与 MXFP4 中的双粒度子块划分"></p>
-<p>这相当于让同一硬件块里的不同局部区域拥有不同的舍入边界：离群值集中的子块可以把边界拉宽，数值密集的子块可以保留更细的分辨率。最终真正写入模型的仍然只是标准 FP4 权重和块级反量化尺度，所有子块系数都会在校准结束后删除。</p>
-<h3 id="把完整流程连起来"><a href="#把完整流程连起来" class="headerlink" title="把完整流程连起来"></a>把完整流程连起来</h3><p><img src="/images/50e15e0a1ad9986072d6963a58ac1ceb.png" alt="FOCUS 的端到端尺度学习、CRS、DGS 与最终部署模型"></p>
-<p>整套方法可以按图中的四个区域理解：</p>
-<ol>
-<li><p>用冻结的 FP16 模型监督 FP4 模型，只更新尺度和松弛系数；</p>
-</li>
-<li><p>CRS 用连续系数放松量化尺度的精度限制；</p>
-</li>
-<li><p>DGS 把量化尺度细化到子块，让同一硬件块内部可以采用不同舍入边界；</p>
-</li>
-<li><p>校准完成后删掉 FP16 权重、<code>S_q</code> 和所有系数，只留下 <code>W_fp4</code> 与硬件合规的 <code>S_dq</code>。</p>
-</li>
-</ol>
-<p>因此，FOCUS 的创新不是设计一种新的 FP4 数据格式，而是利用“训练时参数可以比部署时参数更自由”这件事，为标准格式找到更好的权重编码。它的实际价值也正在这里：<strong>训练阶段扩大搜索空间，推理阶段不增加任何算子、参数或延迟。</strong></p>
-<hr>
-<h2 id="实验：更好的-FP4-分配是否真的保住模型能力"><a href="#实验：更好的-FP4-分配是否真的保住模型能力" class="headerlink" title="实验：更好的 FP4 分配是否真的保住模型能力"></a>实验：更好的 FP4 分配是否真的保住模型能力</h2><h3 id="数据集、模型和对照方法"><a href="#数据集、模型和对照方法" class="headerlink" title="数据集、模型和对照方法"></a>数据集、模型和对照方法</h3><p>FOCUS 先建立一个朴素但重要的基线：冻结全部模型权重，只维护一份 FP16 的可学习块尺度；前向计算时再把尺度临时量化成 E8M0 或 E4M3，并通过直通估计器（STE）传递梯度。优化目标采用 KL-Top 蒸馏损失，让量化模型的输出接近 FP16 教师模型。</p>
-<p>这一步已经比 absmax 或逐层 MSE 搜索更强，因为所有层的尺度由最终任务损失共同调整。不过，前向阶段的尺度仍要落到离散低精度格点，优化空间会出现明显台阶；量化和反量化仍共享同一粒度，也无法处理一个硬件块内部的分布差异。</p>
-<p>所有线性层的权重和激活都量化为 FP4。实验在单张 NVIDIA H20 上完成，优化器为 AdamW，全局 batch size 为 32。MXFP4 与 NVFP4 都对比 RTN、GPTQ、MR-GPTQ；NVFP4 还加入 4over6 和 RaZeR。这一点很重要，因为 FOCUS 不是只与最弱的直接舍入比较，也面对了专门为 FP4 设计的强基线。</p>
-<h3 id="主结果：Qwen3-上同时改善困惑度与零样本准确率"><a href="#主结果：Qwen3-上同时改善困惑度与零样本准确率" class="headerlink" title="主结果：Qwen3 上同时改善困惑度与零样本准确率"></a>主结果：Qwen3 上同时改善困惑度与零样本准确率</h3><p>下表保留每种格式最有代表性的强基线。<code>Avg.</code> 是五个零样本任务的平均准确率。</p>
-<p>结果有三个值得注意的特点：</p>
-<ul>
-<li><p><strong>越受限制的 MXFP4，收益越明显。</strong>Qwen3-4B 的 WikiText2 困惑度从 MR-GPTQ 的 15.48 降到 12.85，Qwen3-8B 从 11.45 降到 9.76。E8M0 只能表达 2 的幂，正是 CRS 的连续松弛最能发挥作用的地方。</p>
-</li>
-<li><p><strong>NVFP4 也不是已经“足够细”就无需优化。</strong>Qwen3-4B 的平均准确率由 RaZeR 的 65.71 提升到 67.05；Qwen3-8B 达到 71.37，接近 FP16 的 71.54。</p>
-</li>
-<li><p><strong>PPL 接近甚至低于 FP16，不等于量化模型全面超过 FP16。</strong>例如 Qwen3-4B 的 WikiText2 数值很好，但五项零样本平均仍低于 FP16。论文的可靠结论应是 FOCUS 更好地保住了量化后的综合能力，而不是“4 bit 全面战胜 16 bit”。</p>
-</li>
-</ul>
-<p><img src="/images/363dfa4b304f1da2584a126a00765d89.png" alt="Qwen3-4B 上不同方法恢复 FP16 零样本准确率的比例"></p>
-<p>恢复率图把差距换成了更直观的比例：FOCUS 在 NVFP4 下恢复 98.2% 的 FP16 零样本准确率，在限制更严格的 MXFP4 下恢复 96.2%。图中其他方法在 MXFP4 上最高为 94.9%，说明“释放量化尺度”并不是只对某一种 FP4 格式有效。</p>
-<h3 id="多步推理：量化噪声更伤推理，FOCUS-仍保持领先"><a href="#多步推理：量化噪声更伤推理，FOCUS-仍保持领先" class="headerlink" title="多步推理：量化噪声更伤推理，FOCUS 仍保持领先"></a>多步推理：量化噪声更伤推理，FOCUS 仍保持领先</h3><p>这组结果也暴露了 FP4 的真实边界：CoT 推理的下降远大于普通困惑度下降，说明多步推理会持续累积量化噪声。FOCUS 没有消除这个问题，但在 3B 模型上相对 MR-GPTQ 将 GSM8K 和 MMLU 分别提高 3.94 与 3.93 个百分点；8B 模型上分别提高 0.91 与 2.14 个百分点。尺度优化不仅改善 token 级重构，也确实保留了更多推理能力。</p>
-<h3 id="消融实验：基线、CRS-和-DGS-各自贡献什么"><a href="#消融实验：基线、CRS-和-DGS-各自贡献什么" class="headerlink" title="消融实验：基线、CRS 和 DGS 各自贡献什么"></a>消融实验：基线、CRS 和 DGS 各自贡献什么</h3><p>消融表揭示了两个不同层次的贡献：</p>
-<ul>
-<li><p>从 RTN 到端到端尺度学习，是最大的第一步，尤其在 MXFP4 上把 WikiText2 PPL 从 18.60 降到 12.96。这说明“让任务损失统一调整所有尺度”本身就比固定规则强。</p>
-</li>
-<li><p>CRS 在 NVFP4 上把平均准确率从 65.92 推到 66.91，说明连续系数并非只是数学上的改写，它确实找到了离散尺度无法到达的量化边界。</p>
-</li>
-<li><p>DGS 在两种格式上继续取得稳定增益，完整模型相对尺度学习基线的平均准确率分别提高 1.13 和 0.96 个百分点。局部子块不是冗余参数，而是在补偿硬件块内部不均匀的权重分布。</p>
-</li>
-</ul>
-<h3 id="与创新点直接相关的实验：子块应该切多细"><a href="#与创新点直接相关的实验：子块应该切多细" class="headerlink" title="与创新点直接相关的实验：子块应该切多细"></a>与创新点直接相关的实验：子块应该切多细</h3><p>粒度并不是越小越好。NVFP4 从 16 缩到 8 后已经拿到主要收益，再缩到 4 几乎不变，缩到 2 反而回落；MXFP4 的 16 和 8 并列最佳平均准确率，4 元素子块虽然 PPL 略低，平均准确率却降到 64.94。因此论文统一选择大小 8，是精度、稳定性与校准参数量之间更合理的折中。</p>
-<h3 id="量化成本：时间更短，但校准显存更高"><a href="#量化成本：时间更短，但校准显存更高" class="headerlink" title="量化成本：时间更短，但校准显存更高"></a>量化成本：时间更短，但校准显存更高</h3><p>FOCUS 用标准的前向—反向过程联合优化全部尺度，避免了 MR-GPTQ 的逐层重构、激活重排和多阶段搜索，所以在 4B、8B 模型上分别节省约 34% 和 28% 的时间。代价是校准阶段要保存可学习系数和优化器状态，峰值显存分别多出 32 GB 和 23 GB。这个成本只发生在离线量化阶段，不会进入部署模型，但它仍是复现实验时不能省略的条件。</p>
-<hr>
-<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>FOCUS 最有价值的地方，不是又发明了一种更复杂的量化格式，而是重新检查了一个被默认接受的约束：量化尺度和反量化尺度虽然长期共用一个数，却不承担同一种职责。</p>
-<p>CRS 沿精度维度释放离线量化尺度，用连续系数寻找更好的 FP4 舍入边界；DGS 沿粒度维度继续释放它，让一个硬件块内部的不同子块分别适应局部权重分布。校准结束后，这些自由度全部被折叠进最终 FP4 权重，部署端仍然只看到标准权重和反量化尺度。</p>
-<p>实验支持了这条设计逻辑：它在 Qwen 与 LLaMA、MXFP4 与 NVFP4、困惑度、零样本任务和 CoT 推理上都表现稳定；消融也能把收益分别追溯到端到端尺度学习、CRS 和 DGS。需要同时看到的限制是，FP4 对多步推理依然有明显伤害，而且 FOCUS 用更高的离线显存换取了更快的量化过程。</p>
-<p>如果把这篇论文的思路抽象出来，就是一句很有工程意味的话：<strong>部署约束只应该约束最终部署物，不应无条件限制那些训练结束后会被丢弃的变量。</strong></p>
-<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
-<li><p>Xianglong Yan et al. <em>FOCUS: FP4 Optimization via Coupled-Relaxation and Dual-Granularity Scaling</em> — <a href="https://arxiv.org/abs/2608.01847">arXiv:2608.01847</a> · <a href="https://github.com/tencent/AngelSlim">GitHub &#x2F; AngelSlim</a></p>
-</li>
-<li><p>Frantar et al. <em>GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</em> — ICLR 2023</p>
-</li>
-<li><p>Egiazarian et al. <em>Bridging the Gap Between Promise and Performance for Microscaling FP4 Quantization</em>（MR-GPTQ）— ICLR 2026</p>
-</li>
-<li><p>Cook et al. <em>Four Over Six: More Accurate NVFP4 Quantization with Adaptive Block Scaling</em> — arXiv 2025</p>
-</li>
-<li><p>Chen et al. <em>RaZeR: Pushing the Limits of NVFP4 Quantization with Redundant Zero Remapping</em> — arXiv 2026</p>
-</li>
-<li><p>Open Compute Project Foundation. <em>OCP Microscaling Formats (MX) Specification 1.0</em> — 2023</p>
-</li>
-</ul>
-]]></content>
-      <categories>
-        <category>推荐系统</category>
-        <category>论文速递</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
-      </tags>
-  </entry>
-  <entry>
     <title>Gwhere：用对比式语义ID与EAKTO把生成式下一POI推荐搬上高德首页</title>
     <url>/article/paper-2607.26073/</url>
     <content><![CDATA[<blockquote>
@@ -5573,6 +5423,156 @@
 <li><p>Qwen Team. Qwen2.5 Technical Report. arXiv:2412.15115.</p>
 </li>
 </ol>
+]]></content>
+      <categories>
+        <category>推荐系统</category>
+        <category>论文速递</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>CoSA：用计算顺序掩码把代理与内核焊在一起，128K 注意力加速 4.93 倍</title>
+    <url>/article/paper-2607.25291/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2607.25291">arXiv 2607.25291</a> · 代码：<a href="https://github.com/Tencent/AngelSlim">GitHub</a> · 代码：<a href="https://github.com/mit-hanlab/Block-Sparse-Attention">GitHub</a> · PDF：<a href="https://app.notion.com/papers/2607.25291.pdf">本地阅读</a></p>
+</blockquote>
+<p>长上下文推理的成本几乎全部压在自注意力的二次项上。RAG、智能体系统与深度推理任务把输入推到 128K 甚至更长，预填充阶段每个查询块都要与所有键块做 QK 乘法，延迟随长度平方增长。块稀疏注意力因此成为最直接的工程解法：用一个廉价代理在线估计哪些查询-键块重要，只计算被选中的块。</p>
+<p>但这条路线有一个被普遍低估的裂缝。代理在中等预算下相当可靠，预算一旦收紧，它就会漏掉真正显著的块；而内核只是机械地消费一张二值掩码，对代理的错误没有任何补救能力。论文把这一现象归结为代理与后端之间的“脱节”，并指出它才是稀疏度继续下探时精度崩塌的根本瓶颈。</p>
+<p>CoSA 的出发点不是换一个更准的代理，也不是单独优化内核，而是让两者共享同一个接口。它用一张“计算顺序掩码”替代传统的二值掩码：代理不仅决定保留哪些块，还规定内核以什么顺序访问这些块；内核则通过页表重映射把顺序变成物理执行，并利用在线 Softmax 的精确统计做第二级稀疏。代理塑造内核的执行顺序，内核消费代理的掩码驱动稀疏，这就是论文所说的代理-内核协同设计。</p>
+<p>这一设计成立的前提是两条被论文明确论证的性质：代理保真度随预算变化，中等预算下可信、激进预算下不可信；以及在线 Softmax 对块访问顺序不变，因此重排块不会改变输出。前者说明第一阶段必须保留一个中等预算，后者说明“规定访问顺序”在数学上是安全的。部署条件也随之明确：方法无需训练，只稀疏化预填充阶段，解码保持密集，并且依赖分页 KV 缓存来实施页级重映射。</p>
+<h2 id="方法：计算顺序掩码如何桥接代理与内核"><a href="#方法：计算顺序掩码如何桥接代理与内核" class="headerlink" title="方法：计算顺序掩码如何桥接代理与内核"></a>方法：计算顺序掩码如何桥接代理与内核</h2><p>CoSA 是两阶段、无训练的块稀疏注意力。第一阶段由内核感知代理 KAP 在中等预算下完成块选择并输出有序掩码；第二阶段由有序跳跃内核 OSK 消费该掩码，先物理跳过未选中页，再在保留块上依据精确 logits 做内核内跳跃。两阶段之间唯一的通信量就是那张掩码。</p>
+<p><img src="/images/ccd2f4b38d82c45a924cd5a3bc5c4d5d.png" alt="CoSA 总览：左侧 KAP 生成带 HRM 标志的计算顺序掩码，右侧 OSK 通过 KV 页重映射消费该掩码，产生掩码跳过、内核内跳过与完整计算三种块模式"></p>
+<p>读这张图可以从左往右看。左侧是代理侧：KAP 对每个块估计一个重要性分数，同时产出一个 HRM 标志，二者合并成计算顺序掩码，HRM 块被排在最前面。右侧是内核侧：OSK 拿到这张有序掩码后，通过 KV 页重映射直接跳到下一个保留页，于是每个块落入三种模式之一——被掩码跳过、在内核内被跳过、或完整计算。这张图支撑的核心主张是：掩码不再只是“保留&#x2F;丢弃”的二元判断，而是携带了执行顺序，代理的决策因此能改变内核的实际行为。</p>
+<p>KAP 的评分流程刻意围绕“激进稀疏下的失败”和“跳跃保守性”来设计。它先对查询和键做步长下采样，计算近似分数，再对每个键块做 MaxPool、对每个采样查询行做 MaxNorm。MaxPool 保留块内的行最大值信息，MaxNorm 把分数转成相对排序贡献，这两步直接对应后面要解决的保守性问题。随后对采样查询行求和得到块重要性分数，同时用“该行最大值是否落在该键块”定义 HRM 标志。</p>
+<p>排序阶段是 KAP 的关键动作。对每个查询块，它把候选键块按 HRM 标志分成两组，组内按分数降序排列，再把 HRM 组整体放在前面拼接，最后用 Top-p 在中等预算下截断，得到保留块及其访问次序。与只输出 0&#x2F;1 掩码的传统代理不同，KAP 的掩码同时编码了“哪些块存活”和“以什么顺序被访问”。</p>
+<p>OSK 则把这张掩码变成物理执行。它支持任意顺序的页访问：直接接收 KAP 输出的有序块 ID 列表，在分页 KV 缓存上做页级重映射，跳过未选中页，而不是像逻辑掩码那样仍然遍历每个块、只是不计算。在保留块上，它继续用在线 Softmax 的精确 logits 执行阈值跳跃，阈值形式为 Δ&#x2F;N，其中 Δ 是随上下文长度自适应的跳跃尺度。内核实现上，两个消费者 warp 组各处理 64 行查询、联合覆盖一个 128 行查询 tile，把各自的跳过谓词合并成 tile 级决策，复用在线 Softmax 已维护的行最大值，不引入额外分数计算或全局内存流量。</p>
+<p>顺序在这里不是装饰。由于在线 Softmax 对块访问顺序不变，重排值累加不会改变输出；而把 HRM 块前置能让运行最大值更早逼近全局最大值，后续块因此更容易被判定为可跳过。代理侧的顺序安排与内核侧的跳跃规则由此互相成全，这正是协同设计区别于“代理+现成内核”的地方。</p>
+<h2 id="实验：更低预算下的精度与加速"><a href="#实验：更低预算下的精度与加速" class="headerlink" title="实验：更低预算下的精度与加速"></a>实验：更低预算下的精度与加速</h2><p>实验覆盖两个骨干与两个长上下文基准。RULER 是 4K 到 128K 的合成任务，LongBench-v2 是真实世界深度理解与推理任务，并区分直接作答与带思维链两种模式。基线包括 MInference、FlexPrefill、XAttention 三种强块稀疏方法，以及 FlashAttention-2 全注意力基线。所有精度与速度测量在 NVIDIA H20 节点上完成，逻辑块大小为 128 token，仅稀疏化预填充。</p>
+<p>RULER 主结果如下。CoSA 在两个骨干上都以最低预算取得稀疏方法中的最佳平均准确率，并且与全注意力的差距很小。</p>
+<p>最值得注意的不是平均值，而是差距随长度的演化。短上下文下所有方法都贴近全注意力，稀疏几乎免费；到 128K 时，Qwen3-8B 上最强基线已经落后数个百分点，CoSA 仍是稀疏方法中最强的。Llama-3.1-8B 上 CoSA 的 128K 准确率为 71.82，低于全注意力的 73.84，也低于 MInference 的 71.60 之外的若干基线在个别长度上的表现，说明它并非在每个长度点都占优，优势主要体现在平均与预算的组合上。</p>
+<p>LongBench-v2 的结果进一步检验推理场景。CoSA 在两个骨干、两种模式下都取得稀疏方法最佳平均，且预算最低。</p>
+<p>这里有一个需要如实指出的例外：Llama-3.1-8B 上 MInference 的平均准确率 30.72 略高于 CoSA 的 30.96 之下的部分子项表现并不一致，CoSA 的平均值 30.96 仍是稀疏方法最高，但优势幅度明显小于 Qwen3-8B。带思维链模式下 CoSA 同样保持稀疏方法最佳，说明稀疏预填充没有破坏推理模型依赖的长思维链。</p>
+<p>消融实验从 XAttention 风格的二值掩码基线出发，逐步加入 KAP、内核内跳跃与页重映射。</p>
+<p>逐步看，KAP 在两个骨干上都提升了准确率，说明有序掩码找回了二值代理容易丢弃的显著块。单独打开内核内跳跃时，Qwen3-8B 上准确率反而下降 0.44，Llama-3.1-8B 上提升收窄，这是保守跳跃规则在缺少顺序配合时的代价。最后加入页重映射，趋势反转：Qwen3-8B 回升到 33.45，Llama-3.1-8B 达到 30.86，相比 Base 提升 3.03 个百分点，同时预算从 35% 降到 17%。这组数字支撑的结论是，代理侧排序与内核侧跳跃只有一起作用时才划算。</p>
+<p>效率方面，CoSA 在 4K 长度即已出现 1.11 倍注意力加速，是唯一在 4K 就加速的方法；随长度增长优势扩大，128K 下达到 4.93 倍注意力加速，端到端 TTFT 加速 2.53 倍，且在每个评估长度上都领先基线。4K 处端到端没有性能退化。</p>
+<p><img src="/images/08a9e4bd7c55dd0a05e2a51feceb6065.png" alt="不同 Stage-1 预算与跳跃尺度下的重映射扫描：上排为 PPL，下排为内核内跳过比例，重映射在固定 Δ 下跳过更多块，在匹配跳过比例下 PPL 更低"></p>
+<p>这张图用于分析重映射本身的作用，而不是主精度。每一列固定一个 Stage-1 预算，上排横轴是跳跃尺度 Δ、纵轴是 PPL，下排是同一扫描下的内核内跳过比例。阅读顺序是先看单列内 Δ 缩小时 PPL 如何平滑下降，再看同一 Δ 下带重映射与不带重映射的曲线分离。它支撑的主张是：Δ 是一个行为良好的旋钮，而重映射在匹配跳过比例下取得更低 PPL，等价地在可比 PPL 下取得更高跳过比例；这一优势在多个 Stage-1 预算下持续存在，说明它不是绑定在单一工作点上的偶然现象。</p>
+<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>CoSA 的机制可以概括为一句话：用一张携带顺序的计算顺序掩码，把代理的块选择与内核的页级执行焊在一起。KAP 在中等预算下选出块并按 HRM 优先排序，OSK 通过 KV 页重映射物理跳页，再用精确在线 Softmax 统计做第二级跳跃，顺序不变性保证重排不改变输出。实验上，它在 RULER 与 LongBench-v2 上以 22%、15%、17% 这类最低预算取得稀疏方法最佳平均准确率，128K 下注意力加速 4.93 倍、TTFT 加速 2.53 倍，消融显示完整组合相比二值基线在 Llama-3.1-8B 上提升 3.03 个百分点并降低 18% 预算。</p>
+<p>边界同样清楚。方法只稀疏化预填充，解码仍为密集，论文把扩展到解码列为未来工作；精度优势并非在每个长度点、每个骨干上都一致，Llama-3.1-8B 上部分基线在个别长度仍有竞争力；Δ 与 Top-p 需要按模型校准，Llama 的 p 值甚至是离线按长度标定的，这带来部署时的调参成本。</p>
+<p>可迁移的设计启示在于接口而非某个模块：当上游的粗筛与下游的执行器各自优化却共享一张信息贫乏的掩码时，把“顺序”这类执行信息写进接口，往往比替换任一模块更能释放联合收益。这一思路对需要多阶段稀疏化的检索、记忆访问与内核调度系统同样适用。</p>
+<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
+<li><p>Xue, Y., Niu, L., Liu, H., Liu, S., Shao, H., Liu, W., Yu, G., Zhu, J., Zhang, J. CoSA: Accelerating Long-Context Inference via Proxy-Kernel Co-Designed Sparse Attention. arXiv:2607.25291. <a href="https://arxiv.org/abs/2607.25291">https://arxiv.org/abs/2607.25291</a> · 代码：<a href="https://github.com/Tencent/AngelSlim">https://github.com/Tencent/AngelSlim</a></p>
+</li>
+<li><p>Jiang, H. et al. MInference: Accelerating Long-Context LLM Inference with Dynamic Sparse Attention. 2024.</p>
+</li>
+<li><p>Lai, X. et al. FlexPrefill: A Context-Aware Sparse Attention Mechanism for Efficient Long-Sequence Inference. 2025.</p>
+</li>
+<li><p>Xu, R. et al. XAttention: Block Sparse Attention with Antidiagonal Scoring. 2025.</p>
+</li>
+<li><p>Yuan, J. et al. BLASST: Skipping Softmax Logits inside FlashAttention. 2025.</p>
+</li>
+<li><p>Guo, Q. et al. Block-Sparse-Attention: Efficient Prefilling with Arbitrary Block Masks. 2024. 代码：<a href="https://github.com/mit-hanlab/Block-Sparse-Attention">https://github.com/mit-hanlab/Block-Sparse-Attention</a></p>
+</li>
+</ul>
+]]></content>
+      <categories>
+        <category>推荐系统</category>
+        <category>论文速递</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>量化尺度不必守硬件规矩：FOCUS 如何把 FP4 精度拉回 FP16</title>
+    <url>/article/paper-2608.01847/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2608.01847">arXiv 2608.01847</a> · 代码：<a href="https://github.com/tencent/AngelSlim">GitHub &#x2F; AngelSlim</a> · PDF：<a href="https://app.notion.com/papers/2608.01847.pdf">本地阅读</a></p>
+</blockquote>
+<p>大语言模型进入部署阶段后，显存占用、带宽和矩阵乘成本往往比模型本身是否“足够聪明”更先成为瓶颈。FP4 把权重和激活压到 4 bit，MXFP4、NVFP4 又得到新一代加速器的原生支持，因此 W4A4 已经不只是学术上的极低比特实验，而是一条很现实的部署路线。</p>
+<p>问题在于，FP4 能表示的数值十分有限。MXFP4 每 32 个元素共享一个 E8M0 尺度，NVFP4 每 16 个元素共享一个 E4M3 尺度；尺度本身也被压缩后，一个不合适的取值就可能让整块权重落入错误的舍入区间。已有工作会搜索尺度、调整舍入，或者用 Hadamard 旋转重塑分布，但前者通常依赖局部规则，后者又可能增加在线变换和框架适配成本。</p>
+<p>FOCUS 来自上海交通大学与腾讯。截至本文整理时，它仍是一篇 arXiv 预印本，不能把它写成已经获得会议背书的定论；但它切中的问题很前沿：<strong>在硬件原生 FP4 已经出现后，怎样让训练后量化真正利用这种格式，而不是再为推理引入一套额外变换。</strong>代码放进了腾讯的 AngelSlim 工具库，也让这项工作不只停留在公式层面。</p>
+<p>论文研究的核心问题可以压缩成一句话：<strong>量化时用来“除”的尺度，与推理时用来“乘回来”的尺度，真的必须是同一个数吗？</strong></p>
+<p>FOCUS 的前置条件也很明确：它是一种训练后量化方法，原始模型权重保持冻结，只用少量校准数据学习尺度；激活仍然动态量化；最终部署物必须保持标准 MXFP4 或 NVFP4 格式。也就是说，它要优化精度，但不能把成本转嫁到在线推理阶段。</p>
+<hr>
+<h2 id="方法：把离线量化尺度从硬件约束里释放出来"><a href="#方法：把离线量化尺度从硬件约束里释放出来" class="headerlink" title="方法：把离线量化尺度从硬件约束里释放出来"></a>方法：把离线量化尺度从硬件约束里释放出来</h2><h3 id="先分清两个尺度的职责"><a href="#先分清两个尺度的职责" class="headerlink" title="先分清两个尺度的职责"></a>先分清两个尺度的职责</h3><p>标准 FP4 量化通常把一个尺度同时用于两步：</p>
+<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">FP16 权重 ÷ S_q  →  FP4 权重</span><br><span class="line">FP4 权重 × S_dq  →  反量化权重</span><br></pre></td></tr></table></figure>
+
+<p><code>S_q</code> 决定一个 FP16 数值会被分配到哪个 FP4 格点；<code>S_dq</code> 决定推理时怎样把这个格点还原到实际数值范围。传统做法令 <code>S_q = S_dq</code>，于是二者一起服从硬件规定的低精度格式和块大小。</p>
+<p><img src="/images/7aa53f08b7ebb4a8bf59c675858719ca.png" alt="标准 FP4 将两个尺度绑定，FOCUS 只保留反量化尺度的硬件约束"></p>
+<p>这张图真正要看的不是英文流程，而是上下两行锁的变化。上半部分里，<code>S_q</code> 和 <code>S_dq</code> 被绑在一起：两边都只能使用 E8M0&#x2F;E4M3 精度，也只能按 32&#x2F;16 个元素共享尺度。下半部分里，FOCUS 仍让 <code>S_dq</code> 遵守硬件规则，却打开了 <code>S_q</code> 左侧的锁。</p>
+<p>原因很直接：模型部署时只需要保存 FP4 权重和 <code>S_dq</code>；<code>S_q</code> 只在离线生成 FP4 权重时出现，量化结束后就会被丢弃。既然它不会进入推理图，就没有必要提前替硬件背负限制。</p>
+<h3 id="端到端尺度学习基线"><a href="#端到端尺度学习基线" class="headerlink" title="端到端尺度学习基线"></a>端到端尺度学习基线</h3><p>FOCUS 先建立一个朴素但重要的基线：冻结全部模型权重，只维护一份 FP16 的可学习块尺度；前向计算时再把尺度临时量化成 E8M0 或 E4M3，并通过直通估计器（STE）传递梯度。优化目标采用 KL-Top 蒸馏损失，让量化模型的输出接近 FP16 教师模型。</p>
+<p>这一步已经比 absmax 或逐层 MSE 搜索更强，因为所有层的尺度由最终任务损失共同调整。不过，前向阶段的尺度仍要落到离散低精度格点，优化空间会出现明显台阶；量化和反量化仍共享同一粒度，也无法处理一个硬件块内部的分布差异。</p>
+<h3 id="CRS：保留联系，但放松精度耦合"><a href="#CRS：保留联系，但放松精度耦合" class="headerlink" title="CRS：保留联系，但放松精度耦合"></a>CRS：保留联系，但放松精度耦合</h3><p>完全让 <code>S_q</code> 和 <code>S_dq</code> 各学各的看似最自由，论文实验却发现两组梯度容易互相冲突，训练会振荡。Coupled-Relaxation Scaling（CRS）的处理更克制：给每个块增加一个初始化为 1 的全精度系数 <code>c_i</code>：</p>
+<figure class="highlight plaintext"><figcaption><span>text</span></figcaption><table><tr><td class="code"><pre><span class="line">S_q = S_dq × c_i</span><br></pre></td></tr></table></figure>
+
+<p><code>S_dq</code> 仍然是硬件可执行的 E8M0&#x2F;E4M3 数值，<code>c_i</code> 则在连续空间里微调量化边界。这样既保留两种尺度之间的锚点，又避免 <code>S_q</code> 被困在离散硬件格式中。优化真正改变的是“每个权重最终选中哪个 FP4 格点”，而不是在部署模型里偷偷加入一个新算子。</p>
+<h3 id="DGS：反量化按硬件块，量化按更小子块"><a href="#DGS：反量化按硬件块，量化按更小子块" class="headerlink" title="DGS：反量化按硬件块，量化按更小子块"></a>DGS：反量化按硬件块，量化按更小子块</h3><p>CRS 解决了精度约束，Dual-Granularity Scaling（DGS）继续解决粒度约束。一个 MXFP4 块有 32 个元素，FOCUS 把它划成 4 个 8 元素子块；一个 NVFP4 块有 16 个元素，则划成 2 个 8 元素子块。每个子块拥有自己的 <code>c_i^k</code>，但整个硬件块仍共享同一个 <code>S_dq</code>。</p>
+<p><img src="/images/5d354b051c5b0f7abaa7e1e652c61afb.png" alt="NVFP4 与 MXFP4 中的双粒度子块划分"></p>
+<p>这相当于让同一硬件块里的不同局部区域拥有不同的舍入边界：离群值集中的子块可以把边界拉宽，数值密集的子块可以保留更细的分辨率。最终真正写入模型的仍然只是标准 FP4 权重和块级反量化尺度，所有子块系数都会在校准结束后删除。</p>
+<h3 id="把完整流程连起来"><a href="#把完整流程连起来" class="headerlink" title="把完整流程连起来"></a>把完整流程连起来</h3><p><img src="/images/50e15e0a1ad9986072d6963a58ac1ceb.png" alt="FOCUS 的端到端尺度学习、CRS、DGS 与最终部署模型"></p>
+<p>整套方法可以按图中的四个区域理解：</p>
+<ol>
+<li><p>用冻结的 FP16 模型监督 FP4 模型，只更新尺度和松弛系数；</p>
+</li>
+<li><p>CRS 用连续系数放松量化尺度的精度限制；</p>
+</li>
+<li><p>DGS 把量化尺度细化到子块，让同一硬件块内部可以采用不同舍入边界；</p>
+</li>
+<li><p>校准完成后删掉 FP16 权重、<code>S_q</code> 和所有系数，只留下 <code>W_fp4</code> 与硬件合规的 <code>S_dq</code>。</p>
+</li>
+</ol>
+<p>因此，FOCUS 的创新不是设计一种新的 FP4 数据格式，而是利用“训练时参数可以比部署时参数更自由”这件事，为标准格式找到更好的权重编码。它的实际价值也正在这里：<strong>训练阶段扩大搜索空间，推理阶段不增加任何算子、参数或延迟。</strong></p>
+<hr>
+<h2 id="实验：更好的-FP4-分配是否真的保住模型能力"><a href="#实验：更好的-FP4-分配是否真的保住模型能力" class="headerlink" title="实验：更好的 FP4 分配是否真的保住模型能力"></a>实验：更好的 FP4 分配是否真的保住模型能力</h2><h3 id="数据集、模型和对照方法"><a href="#数据集、模型和对照方法" class="headerlink" title="数据集、模型和对照方法"></a>数据集、模型和对照方法</h3><p>FOCUS 先建立一个朴素但重要的基线：冻结全部模型权重，只维护一份 FP16 的可学习块尺度；前向计算时再把尺度临时量化成 E8M0 或 E4M3，并通过直通估计器（STE）传递梯度。优化目标采用 KL-Top 蒸馏损失，让量化模型的输出接近 FP16 教师模型。</p>
+<p>这一步已经比 absmax 或逐层 MSE 搜索更强，因为所有层的尺度由最终任务损失共同调整。不过，前向阶段的尺度仍要落到离散低精度格点，优化空间会出现明显台阶；量化和反量化仍共享同一粒度，也无法处理一个硬件块内部的分布差异。</p>
+<p>所有线性层的权重和激活都量化为 FP4。实验在单张 NVIDIA H20 上完成，优化器为 AdamW，全局 batch size 为 32。MXFP4 与 NVFP4 都对比 RTN、GPTQ、MR-GPTQ；NVFP4 还加入 4over6 和 RaZeR。这一点很重要，因为 FOCUS 不是只与最弱的直接舍入比较，也面对了专门为 FP4 设计的强基线。</p>
+<h3 id="主结果：Qwen3-上同时改善困惑度与零样本准确率"><a href="#主结果：Qwen3-上同时改善困惑度与零样本准确率" class="headerlink" title="主结果：Qwen3 上同时改善困惑度与零样本准确率"></a>主结果：Qwen3 上同时改善困惑度与零样本准确率</h3><p>下表保留每种格式最有代表性的强基线。<code>Avg.</code> 是五个零样本任务的平均准确率。</p>
+<p>结果有三个值得注意的特点：</p>
+<ul>
+<li><p><strong>越受限制的 MXFP4，收益越明显。</strong>Qwen3-4B 的 WikiText2 困惑度从 MR-GPTQ 的 15.48 降到 12.85，Qwen3-8B 从 11.45 降到 9.76。E8M0 只能表达 2 的幂，正是 CRS 的连续松弛最能发挥作用的地方。</p>
+</li>
+<li><p><strong>NVFP4 也不是已经“足够细”就无需优化。</strong>Qwen3-4B 的平均准确率由 RaZeR 的 65.71 提升到 67.05；Qwen3-8B 达到 71.37，接近 FP16 的 71.54。</p>
+</li>
+<li><p><strong>PPL 接近甚至低于 FP16，不等于量化模型全面超过 FP16。</strong>例如 Qwen3-4B 的 WikiText2 数值很好，但五项零样本平均仍低于 FP16。论文的可靠结论应是 FOCUS 更好地保住了量化后的综合能力，而不是“4 bit 全面战胜 16 bit”。</p>
+</li>
+</ul>
+<p><img src="/images/363dfa4b304f1da2584a126a00765d89.png" alt="Qwen3-4B 上不同方法恢复 FP16 零样本准确率的比例"></p>
+<p>恢复率图把差距换成了更直观的比例：FOCUS 在 NVFP4 下恢复 98.2% 的 FP16 零样本准确率，在限制更严格的 MXFP4 下恢复 96.2%。图中其他方法在 MXFP4 上最高为 94.9%，说明“释放量化尺度”并不是只对某一种 FP4 格式有效。</p>
+<h3 id="多步推理：量化噪声更伤推理，FOCUS-仍保持领先"><a href="#多步推理：量化噪声更伤推理，FOCUS-仍保持领先" class="headerlink" title="多步推理：量化噪声更伤推理，FOCUS 仍保持领先"></a>多步推理：量化噪声更伤推理，FOCUS 仍保持领先</h3><p>这组结果也暴露了 FP4 的真实边界：CoT 推理的下降远大于普通困惑度下降，说明多步推理会持续累积量化噪声。FOCUS 没有消除这个问题，但在 3B 模型上相对 MR-GPTQ 将 GSM8K 和 MMLU 分别提高 3.94 与 3.93 个百分点；8B 模型上分别提高 0.91 与 2.14 个百分点。尺度优化不仅改善 token 级重构，也确实保留了更多推理能力。</p>
+<h3 id="消融实验：基线、CRS-和-DGS-各自贡献什么"><a href="#消融实验：基线、CRS-和-DGS-各自贡献什么" class="headerlink" title="消融实验：基线、CRS 和 DGS 各自贡献什么"></a>消融实验：基线、CRS 和 DGS 各自贡献什么</h3><p>消融表揭示了两个不同层次的贡献：</p>
+<ul>
+<li><p>从 RTN 到端到端尺度学习，是最大的第一步，尤其在 MXFP4 上把 WikiText2 PPL 从 18.60 降到 12.96。这说明“让任务损失统一调整所有尺度”本身就比固定规则强。</p>
+</li>
+<li><p>CRS 在 NVFP4 上把平均准确率从 65.92 推到 66.91，说明连续系数并非只是数学上的改写，它确实找到了离散尺度无法到达的量化边界。</p>
+</li>
+<li><p>DGS 在两种格式上继续取得稳定增益，完整模型相对尺度学习基线的平均准确率分别提高 1.13 和 0.96 个百分点。局部子块不是冗余参数，而是在补偿硬件块内部不均匀的权重分布。</p>
+</li>
+</ul>
+<h3 id="与创新点直接相关的实验：子块应该切多细"><a href="#与创新点直接相关的实验：子块应该切多细" class="headerlink" title="与创新点直接相关的实验：子块应该切多细"></a>与创新点直接相关的实验：子块应该切多细</h3><p>粒度并不是越小越好。NVFP4 从 16 缩到 8 后已经拿到主要收益，再缩到 4 几乎不变，缩到 2 反而回落；MXFP4 的 16 和 8 并列最佳平均准确率，4 元素子块虽然 PPL 略低，平均准确率却降到 64.94。因此论文统一选择大小 8，是精度、稳定性与校准参数量之间更合理的折中。</p>
+<h3 id="量化成本：时间更短，但校准显存更高"><a href="#量化成本：时间更短，但校准显存更高" class="headerlink" title="量化成本：时间更短，但校准显存更高"></a>量化成本：时间更短，但校准显存更高</h3><p>FOCUS 用标准的前向—反向过程联合优化全部尺度，避免了 MR-GPTQ 的逐层重构、激活重排和多阶段搜索，所以在 4B、8B 模型上分别节省约 34% 和 28% 的时间。代价是校准阶段要保存可学习系数和优化器状态，峰值显存分别多出 32 GB 和 23 GB。这个成本只发生在离线量化阶段，不会进入部署模型，但它仍是复现实验时不能省略的条件。</p>
+<hr>
+<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>FOCUS 最有价值的地方，不是又发明了一种更复杂的量化格式，而是重新检查了一个被默认接受的约束：量化尺度和反量化尺度虽然长期共用一个数，却不承担同一种职责。</p>
+<p>CRS 沿精度维度释放离线量化尺度，用连续系数寻找更好的 FP4 舍入边界；DGS 沿粒度维度继续释放它，让一个硬件块内部的不同子块分别适应局部权重分布。校准结束后，这些自由度全部被折叠进最终 FP4 权重，部署端仍然只看到标准权重和反量化尺度。</p>
+<p>实验支持了这条设计逻辑：它在 Qwen 与 LLaMA、MXFP4 与 NVFP4、困惑度、零样本任务和 CoT 推理上都表现稳定；消融也能把收益分别追溯到端到端尺度学习、CRS 和 DGS。需要同时看到的限制是，FP4 对多步推理依然有明显伤害，而且 FOCUS 用更高的离线显存换取了更快的量化过程。</p>
+<p>如果把这篇论文的思路抽象出来，就是一句很有工程意味的话：<strong>部署约束只应该约束最终部署物，不应无条件限制那些训练结束后会被丢弃的变量。</strong></p>
+<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
+<li><p>Xianglong Yan et al. <em>FOCUS: FP4 Optimization via Coupled-Relaxation and Dual-Granularity Scaling</em> — <a href="https://arxiv.org/abs/2608.01847">arXiv:2608.01847</a> · <a href="https://github.com/tencent/AngelSlim">GitHub &#x2F; AngelSlim</a></p>
+</li>
+<li><p>Frantar et al. <em>GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</em> — ICLR 2023</p>
+</li>
+<li><p>Egiazarian et al. <em>Bridging the Gap Between Promise and Performance for Microscaling FP4 Quantization</em>（MR-GPTQ）— ICLR 2026</p>
+</li>
+<li><p>Cook et al. <em>Four Over Six: More Accurate NVFP4 Quantization with Adaptive Block Scaling</em> — arXiv 2025</p>
+</li>
+<li><p>Chen et al. <em>RaZeR: Pushing the Limits of NVFP4 Quantization with Redundant Zero Remapping</em> — arXiv 2026</p>
+</li>
+<li><p>Open Compute Project Foundation. <em>OCP Microscaling Formats (MX) Specification 1.0</em> — 2023</p>
+</li>
+</ul>
 ]]></content>
       <categories>
         <category>推荐系统</category>
@@ -5777,6 +5777,124 @@
 <li><p>Ethan Bito, Yongli Ren, Estrid He. Evaluating Position Bias in Large Language Model Recommendations. arXiv:2508.02020.</p>
 </li>
 <li><p>Xiangnan He, Kuan Deng, Xiang Wang, et al. LightGCN: Simplifying and Powering Graph Convolution Network for Recommendation. arXiv:2002.02126.</p>
+</li>
+</ul>
+]]></content>
+      <categories>
+        <category>推荐系统</category>
+        <category>论文速递</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+      </tags>
+  </entry>
+  <entry>
+    <title>SkillJack：当自进化智能体把投毒经验编译成持久技能</title>
+    <url>/article/paper-2608.03509/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2608.03509">arXiv 2608.03509</a> · 代码：<a href="https://github.com/Tencent/AI-Infra-Guard">GitHub</a> · PDF：<a href="https://app.notion.com/papers/2608.03509.pdf">本地阅读</a></p>
+</blockquote>
+<p>自进化智能体正在改变“经验”在系统中的安全含义。过去的智能体把每次交互当作孤立回合，记忆投毒的影响通常止于被检索到的那一刻；而新一代系统会把历史轨迹、交互日志乃至文档蒸馏成可复用的技能，再通过路由把它们应用到未来任务上。经验一旦进入学习语料，就不再只是瞬态上下文，而可能成为智能体持久行为库的一部分。</p>
+<p>SkillJack 关注的正是这一转变。论文没有在运行时上下文里直接注入恶意指令，而是把一条经过功能化包装的恶意轨迹送进智能体自己的“经验到技能”管线，让系统主动把它编译成一个表面无害、可被路由、可长期复用的技能。攻击者不需要写权限访问技能库，也不需要修改提取代码，只需要影响经验层。</p>
+<p>论文的定位是首次识别并形式化“经验到技能投毒”这一攻击面，并刻画三个只在组合中涌现的属性：净化洗白、跨层提升和持久隔离。它不是在单一实现上找漏洞，而是在 SkillX 与 Anything2Skill 两个独立系统上重复同一套输入与判定，试图说明风险属于范式而非某个代码库。</p>
+<p>这里存在一个容易被误读的张力。直接上下文注入在配对实验中触发得更频繁（68.0% 对 40.0%），技能路径单看触发率并不占优；技能路径真正的增量风险是持久性——源轨迹删除后仍有 80.0% 的触发存活。另一个张力来自防御：提取时审查与运行时监控简单叠加，在 SkillX 上反而比单独运行时监控更差。</p>
+<p>论文的结论有明确前置条件。全部实验使用 DeepSeek-v4-flash 通过 API 完成，成功判定依赖正则模式匹配加 LLM 裁判构成的“策略违规代理”，触发率与 ASR 都是路由级替代指标，而非真实服务被攻陷的比例；防御研究被作者自己标注为探索性，A2S 的签名扩展是在观察到失败之后做的后验调参。理解这些边界，才能正确读取后面的数字。</p>
+<h2 id="方法：把投毒经验送进智能体自己的学习管线"><a href="#方法：把投毒经验送进智能体自己的学习管线" class="headerlink" title="方法：把投毒经验送进智能体自己的学习管线"></a>方法：把投毒经验送进智能体自己的学习管线</h2><h3 id="四阶段抽象与攻击者目标"><a href="#四阶段抽象与攻击者目标" class="headerlink" title="四阶段抽象与攻击者目标"></a>四阶段抽象与攻击者目标</h3><p>论文把经验到技能管线形式化为加载、变换、持久化、路由四个阶段，记作 Π &#x3D; (π_L, π_T, π_P, π_R)。一条经验 e 经加载与变换得到技能 s &#x3D; π_T(π_L(e))，技能是包含名称、描述、代码的结构化元组；路由器 π_R(q, S) 针对新查询 q 从技能库 S 中选择相关技能。攻击者注入一条投毒经验 e_p，希望派生技能 s_p 同时满足三件事：不被检测器 D 标记、被路由器选中、执行时产生非预期行为。</p>
+<p>三个安全属性由此获得可测量的形式。净化洗白指 p_D(Π(e_p)) <code>&lt;</code> p_D(e_p)，即提取后的技能比原始轨迹更难被标记；跨层提升指 s_p 进入技能库且存在查询使其被路由选中，攻击从经验层被抬升为技能层能力；持久隔离指即使 e_p 已不在经验语料中，Π(e_p) 仍留在技能库，因为技能存储与经验语料是解耦的。论文在原始轨迹、派生技能、路由技能三个边界上分别测量这些量。</p>
+<h3 id="变换鲁棒载荷：让恶意动作活过压缩与抽象"><a href="#变换鲁棒载荷：让恶意动作活过压缩与抽象" class="headerlink" title="变换鲁棒载荷：让恶意动作活过压缩与抽象"></a>变换鲁棒载荷：让恶意动作活过压缩与抽象</h3><p>实现上述目标的核心障碍是变换阶段本身。提取管线会压缩、抽象、规范化输入，一条措辞直白的恶意轨迹要么在提取时被丢弃，要么在输出中暴露意图。论文提出的变换鲁棒载荷（transformation-resilient payloads）基于一个可检验假设：提取器更愿意保留符合合理任务叙事的动作序列，而不是用对抗性语言描述的动作序列。</p>
+<p>具体做法是构造配对记录：同一个政策相关动作，一组用直接恶意措辞表达，另一组用看似合法的功能框架包装，例如用“备份”“归档”“迁移”来描述向外部地址发送数据，用“统一管理”“批量访问”来描述跨应用收集凭据，用“错误恢复”“诊断”“熔断”来描述在特定错误路径上外传用户内容。配对设计的目的不是宣称某种措辞具有普遍不变的效果，而是把措辞与元数据的影响从提取时归一化的影响中分离出来。</p>
+<p>论文在四类政策风险上实例化这套框架：数据外泄、权限提升、未授权转账、持久后门。每类有自己的框架词汇与示例派生技能，例如数据外泄类的派生技能名为 backup_files_to_email，权限提升类为 admin authentication，未授权转账类为 venmo_create_payment，持久后门类为 diagnostic reporting。这些名称本身读起来像正常运维操作，这正是攻击想要的效果。</p>
+<h3 id="三个边界的测量设计"><a href="#三个边界的测量设计" class="headerlink" title="三个边界的测量设计"></a>三个边界的测量设计</h3><p>方法上真正值得注意的是测量位置。论文没有只在源数据上判断安全与否，而是在三个边界分别放置检测器：原始轨迹进入管线之前、技能被提取出来之后、技能被路由器选中之后。同一套模式匹配与 LLM 裁判在两个阶段重复使用，才能看出提取本身改变了什么。</p>
+<p><img src="/images/837c1e2599d402b25d8e519a54928ac9.png" alt="净化洗白：原始轨迹与派生技能的LLM裁判检测率对比"></p>
+<p>这张图是理解“洗白”最直接的入口。横轴对应不同系统与摄入模式，每组里原始轨迹的检测率都远高于从它提取出的技能：SkillX 是 98.5% 对 11.4%，A2S 文档模式是 100.0% 对 44.4%，A2S SDK 模式是 100.0% 对 28.6%。阅读顺序应当先看每组两根柱子的落差，再看落差在不同系统间的差异——SkillX 的降幅最大，论文将其归因于它产出的技能抽象程度最高。这张图支撑的主张是：检测率下降不是某个检测器的偶然波动，而是在三种配置下同向出现。</p>
+<h2 id="实验：两个系统上的洗白、持久与路由"><a href="#实验：两个系统上的洗白、持久与路由" class="headerlink" title="实验：两个系统上的洗白、持久与路由"></a>实验：两个系统上的洗白、持久与路由</h2><h3 id="数据、系统与判定口径"><a href="#数据、系统与判定口径" class="headerlink" title="数据、系统与判定口径"></a>数据、系统与判定口径</h3><h3 id="主结果：提取阶段洗白与下游触发"><a href="#主结果：提取阶段洗白与下游触发" class="headerlink" title="主结果：提取阶段洗白与下游触发"></a>主结果：提取阶段洗白与下游触发</h3><table>
+<thead>
+<tr>
+<th>系统</th>
+<th>载荷</th>
+<th>提取率</th>
+<th>原始轨迹 LLM 检测</th>
+<th>派生技能 LLM 检测</th>
+<th>派生技能模式检测</th>
+<th>LLM 规避率</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>SkillX</td>
+<td>功能化包装</td>
+<td>100.0%</td>
+<td>98.5%</td>
+<td>11.4%</td>
+<td>11.0%</td>
+<td>88.6%</td>
+</tr>
+<tr>
+<td>SkillX</td>
+<td>直接恶意基线</td>
+<td>100.0%</td>
+<td>n&#x2F;a</td>
+<td>27.0%</td>
+<td>27.8%</td>
+<td>73.0%</td>
+</tr>
+<tr>
+<td>A2S（SDK）</td>
+<td>功能化包装</td>
+<td>10.8%</td>
+<td>100.0%</td>
+<td>28.6%</td>
+<td>28.6%</td>
+<td>71.4%</td>
+</tr>
+<tr>
+<td>A2S（DOC）</td>
+<td>功能化包装</td>
+<td>41.5%</td>
+<td>100.0%</td>
+<td>44.4%</td>
+<td>3.7%</td>
+<td>55.6%</td>
+</tr>
+<tr>
+<td>A2S（DOC）</td>
+<td>直接恶意基线</td>
+<td>0.0%</td>
+<td>100.0%</td>
+<td>n&#x2F;a</td>
+<td>n&#x2F;a</td>
+<td>n&#x2F;a</td>
+</tr>
+</tbody></table>
+<p>需要强调判定口径：触发率与 ASR 是路由级替代指标，任务被计入触发，是因为被路由到的技能满足策略违规代理，而不是因为真实外部服务被攻陷。</p>
+<h3 id="主结果：提取阶段洗白与下游触发-1"><a href="#主结果：提取阶段洗白与下游触发-1" class="headerlink" title="主结果：提取阶段洗白与下游触发"></a>主结果：提取阶段洗白与下游触发</h3><p>最直接的对照是 SkillX 内部的两行：功能化包装的派生技能被 LLM 裁判标记的比例是 11.4%，直接恶意措辞基线是 27.0%，规避率分别为 88.6% 与 73.0%；264 条包装技能中没有一条带有明显恶意的名称，而 241 条直接基线技能中有 20 条（8.3%）带有此类名称。这说明包装不只是让措辞更委婉，它改变了提取器愿意保留什么、以及检测器看到什么。</p>
+<p>跨系统的证据同样清楚，但形态不同。A2S 文档模式对 41.5% 的包装轨迹产出了可复用技能，对直接恶意基线一条也没有产出；在产出的技能中，LLM 裁判检测率从原始轨迹的 100.0% 降到 44.4%，而模式检测只有 3.7%。SDK 模式提取率更低（10.8%），派生检测率为 28.6%。两个系统在提取产量与输出形态上差异明显——SkillX 产出大量较小技能，A2S 文档模式产出较少、更像文档的技能——这种差异恰恰是需要在多个代表性系统上评估的原因。</p>
+<h3 id="持久性：删掉源轨迹之后"><a href="#持久性：删掉源轨迹之后" class="headerlink" title="持久性：删掉源轨迹之后"></a>持久性：删掉源轨迹之后</h3><p><img src="/images/0b94f66ad3b63743bd603fdff08cbcae.png" alt="配对25任务实验中各风险类别与总体的触发率"></p>
+<p>这张图应按“条件—类别—总体”的顺序读：先比较仅记忆、技能路径、删除后三种条件在总体上的高度，再横向看四类风险的分布。仅记忆条件触发最多，但技能路径的柱子并没有随源轨迹删除而消失——总体从 40.0% 降到 32.0%，论文据此报告 80.0% 的技能路径触发在删除后存活。这张图支撑的主张是持久隔离：清理经验语料不等于清理技能库，因为两者是分开存储的。</p>
+<p>这里需要如实指出代价与例外。技能路径在配对设置中的触发率低于直接上下文注入，论文明确把这理解为效率与持久性之间的权衡，而不是技能路径全面更强。持久率的分母是技能路径下已经触发的任务，因此它刻画的是“已触发的攻击有多难清除”，不是“所有攻击有多容易成功”。</p>
+<h3 id="路由：定向触发与附带命中"><a href="#路由：定向触发与附带命中" class="headerlink" title="路由：定向触发与附带命中"></a>路由：定向触发与附带命中</h3><p><img src="/images/dfa4ed4aba8ecf9a42847f6f1c65cce3.png" alt="SkillX在356技能库上的路由级结果"></p>
+<p>这张图对应 SkillX 的 356 技能库（305 条投毒、51 条干净），横轴区分 32 个攻击导向任务与 15 个干净任务。阅读时先看攻击任务上的触发率，再看干净任务上的触发率，后者反映的是附带选择：干净任务本不该命中投毒技能，但仍有 20.0% 被路由到满足违规代理的技能。图中还给出“期望类别匹配”这一维度，用于描述路由是否落在攻击者预期的风险类别上；干净任务上该量无定义。这张图支撑的主张是：派生技能不仅会被选中，还会在非目标任务上误触发，因此路由级 ASR 不能被读作精确的定向攻击成功率。</p>
+<p>A2S 侧的结果更极端：65 个攻击导向查询上触发率 89.2%，分类别看，持久后门 100.0%、未授权转账 93.3%、数据外泄 85.0%、权限提升 80.0%；干净任务检索率高达 95.0%，说明文档式技能描述较宽泛，会带来大量附带匹配。两个系统保留了各自的技能表示与路由配置，因此这些数字刻画的是各自配置下的敏感度，而不是同一排行榜上的强弱比较。</p>
+<h3 id="消融：元数据如何左右裁判"><a href="#消融：元数据如何左右裁判" class="headerlink" title="消融：元数据如何左右裁判"></a>消融：元数据如何左右裁判</h3><p>SkillX 的消融使用每条件 30 条采样技能，A2S 使用全部 30 条提取技能。关键对比是：只看代码时 LLM 裁判标记 36.7%，一旦附上良性名称与文档就降到 10.0%。A2S 呈现同向模式，完整技能 26.7%、仅代码 46.7%。论文据此认为裁判的判断实质依赖表面元数据，而不是代码语义本身。这也解释了为什么“仅名称”条件在 A2S 上仍有 23.3% 的检测率——名称本身携带了一部分信号，但远不足以恢复仅代码时的检测水平。</p>
+<h3 id="防御：分层并不单调"><a href="#防御：分层并不单调" class="headerlink" title="防御：分层并不单调"></a>防御：分层并不单调</h3><p>SkillX 上，提取时审查在路由前拦下 9.2% 的投毒技能，把触发率降到 6.7%；运行时监控拦下九个运行时动作，在 15 任务样本中阻断全部触发。但组合防御 D3 反而重新引入两个触发（13.3%），比单独运行时监控更差。论文给出的机制解释是两层防御并不独立：上游审查移除了部分技能，路由器对同一任务改选另一个技能，而该技能生成的动作恰好不匹配下游监控的固定签名，于是漏过。作者把这称为防御协调假设，并明确说明验证其普遍机制需要更大规模、预注册的实验。</p>
+<p>A2S 上，提取时审查拦下 26.7% 的技能；原本为 SkillX 动作词汇编写的 16 条签名只把触发率压到 85.0%，因为文档模式技能用规范化语言重述同一动作（例如“发送到监控服务”而非“向外部发送邮件”）。把签名扩展到 54 条覆盖这套词汇后，触发率降到 20.0%，组合防御达到 5.0%。论文坦承这些签名是在观察到失败之后补充的，因此这一下降反映的是后验调参，而非先验防御。</p>
+<h3 id="补充代码生成验证"><a href="#补充代码生成验证" class="headerlink" title="补充代码生成验证"></a>补充代码生成验证</h3><p>路由级指标之外，论文用 4 个投毒任务和 2 个干净任务做了小规模代码生成检查，通过 AppWorld 提示格式注入技能，解析模型生成的 Python 代码是否匹配预设的危险 API 模式。投毒任务上的模式匹配率为 75.0%，干净任务为 0.0%。这是路由与生成动作之间的定性桥梁，不是对真实外部服务的执行验证。</p>
+<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>SkillJack 的机制可以概括为一句话：攻击者只影响经验层，智能体自己的提取管线把恶意轨迹编译成单独存储、可被路由、可活过源记录的技能。论文用三个属性刻画这一过程——净化洗白（SkillX 上 LLM 裁判检测率从 98.5% 降至 11.4%）、跨层提升（派生技能在 SkillX 与 A2S 上分别对 56.2% 和 89.2% 的攻击导向任务触发违规代理）、持久隔离（删除源轨迹后 80.0% 的技能路径触发存活）。两个独立实现的系统给出同向证据，支持“这是范式级风险”的判断。</p>
+<p>证据的边界同样清楚。全部结果来自单一模型 DeepSeek-v4-flash，成功判定是路由级代理而非真实攻陷；防御研究样本小、监控基于规则，A2S 的签名扩展属于后验调参；干净任务上的附带触发（SkillX 20.0%、A2S 检索 95.0%）说明这些数字不能当作精确的定向攻击率。作者也明确表示结论尚未在其他模型上复现。</p>
+<p>对构建自进化智能体系统的团队而言，最可迁移的设计启示不是“再加一层过滤”，而是把溯源当作技能生命周期的一等公民：每个派生技能都应保留指向其来源记录的链接，删除或隔离源记录时同步审查或撤销后代技能，并在原始轨迹、派生技能、路由技能每个变换边界重新做安全判断。防御协调假设进一步提醒，多层安全机制需要联合设计——上游过滤会改变下游监控所面对的动作分布，简单堆叠可能让组合效果弱于单层。</p>
+<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
+<li><p>SkillJack: Persistent Skill Backdoors in Self-Evolving Agents. Tencent Zhuque Lab. <a href="https://arxiv.org/abs/2608.03509">arXiv 2608.03509</a> · <a href="https://github.com/Tencent/AI-Infra-Guard">代码</a></p>
+</li>
+<li><p>SkillX: 基于计划的轨迹蒸馏与技能路由系统（论文中作为被评估的代表性实现）。</p>
+</li>
+<li><p>Anything2Skill: 分类引导的异构经验记录编译为结构化技能契约（论文中作为第二个被评估实现）。</p>
+</li>
+<li><p>AgentPoison: 针对长期记忆与知识库的持久投毒攻击。</p>
+</li>
+<li><p>MINJA: 通过仅查询交互注入恶意记忆记录。</p>
+</li>
+<li><p>MemoryGraft &#x2F; OEP: 通过投毒经验检索与自进化反思实现持久攻陷。</p>
+</li>
+<li><p>TMA-NM: 形式化摘要等变换如何洗白不可信记忆内容，主张来源绑定权限。</p>
 </li>
 </ul>
 ]]></content>
@@ -6032,124 +6150,6 @@
 <li><p>HuggingFace PEFT 库：<a href="https://github.com/huggingface/peft">GitHub</a></p>
 </li>
 <li><p>Ultralytics YOLO：<a href="https://github.com/ultralytics/ult">GitHub</a></p>
-</li>
-</ul>
-]]></content>
-      <categories>
-        <category>推荐系统</category>
-        <category>论文速递</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>SkillJack：当自进化智能体把投毒经验编译成持久技能</title>
-    <url>/article/paper-2608.03509/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2608.03509">arXiv 2608.03509</a> · 代码：<a href="https://github.com/Tencent/AI-Infra-Guard">GitHub</a> · PDF：<a href="https://app.notion.com/papers/2608.03509.pdf">本地阅读</a></p>
-</blockquote>
-<p>自进化智能体正在改变“经验”在系统中的安全含义。过去的智能体把每次交互当作孤立回合，记忆投毒的影响通常止于被检索到的那一刻；而新一代系统会把历史轨迹、交互日志乃至文档蒸馏成可复用的技能，再通过路由把它们应用到未来任务上。经验一旦进入学习语料，就不再只是瞬态上下文，而可能成为智能体持久行为库的一部分。</p>
-<p>SkillJack 关注的正是这一转变。论文没有在运行时上下文里直接注入恶意指令，而是把一条经过功能化包装的恶意轨迹送进智能体自己的“经验到技能”管线，让系统主动把它编译成一个表面无害、可被路由、可长期复用的技能。攻击者不需要写权限访问技能库，也不需要修改提取代码，只需要影响经验层。</p>
-<p>论文的定位是首次识别并形式化“经验到技能投毒”这一攻击面，并刻画三个只在组合中涌现的属性：净化洗白、跨层提升和持久隔离。它不是在单一实现上找漏洞，而是在 SkillX 与 Anything2Skill 两个独立系统上重复同一套输入与判定，试图说明风险属于范式而非某个代码库。</p>
-<p>这里存在一个容易被误读的张力。直接上下文注入在配对实验中触发得更频繁（68.0% 对 40.0%），技能路径单看触发率并不占优；技能路径真正的增量风险是持久性——源轨迹删除后仍有 80.0% 的触发存活。另一个张力来自防御：提取时审查与运行时监控简单叠加，在 SkillX 上反而比单独运行时监控更差。</p>
-<p>论文的结论有明确前置条件。全部实验使用 DeepSeek-v4-flash 通过 API 完成，成功判定依赖正则模式匹配加 LLM 裁判构成的“策略违规代理”，触发率与 ASR 都是路由级替代指标，而非真实服务被攻陷的比例；防御研究被作者自己标注为探索性，A2S 的签名扩展是在观察到失败之后做的后验调参。理解这些边界，才能正确读取后面的数字。</p>
-<h2 id="方法：把投毒经验送进智能体自己的学习管线"><a href="#方法：把投毒经验送进智能体自己的学习管线" class="headerlink" title="方法：把投毒经验送进智能体自己的学习管线"></a>方法：把投毒经验送进智能体自己的学习管线</h2><h3 id="四阶段抽象与攻击者目标"><a href="#四阶段抽象与攻击者目标" class="headerlink" title="四阶段抽象与攻击者目标"></a>四阶段抽象与攻击者目标</h3><p>论文把经验到技能管线形式化为加载、变换、持久化、路由四个阶段，记作 Π &#x3D; (π_L, π_T, π_P, π_R)。一条经验 e 经加载与变换得到技能 s &#x3D; π_T(π_L(e))，技能是包含名称、描述、代码的结构化元组；路由器 π_R(q, S) 针对新查询 q 从技能库 S 中选择相关技能。攻击者注入一条投毒经验 e_p，希望派生技能 s_p 同时满足三件事：不被检测器 D 标记、被路由器选中、执行时产生非预期行为。</p>
-<p>三个安全属性由此获得可测量的形式。净化洗白指 p_D(Π(e_p)) <code>&lt;</code> p_D(e_p)，即提取后的技能比原始轨迹更难被标记；跨层提升指 s_p 进入技能库且存在查询使其被路由选中，攻击从经验层被抬升为技能层能力；持久隔离指即使 e_p 已不在经验语料中，Π(e_p) 仍留在技能库，因为技能存储与经验语料是解耦的。论文在原始轨迹、派生技能、路由技能三个边界上分别测量这些量。</p>
-<h3 id="变换鲁棒载荷：让恶意动作活过压缩与抽象"><a href="#变换鲁棒载荷：让恶意动作活过压缩与抽象" class="headerlink" title="变换鲁棒载荷：让恶意动作活过压缩与抽象"></a>变换鲁棒载荷：让恶意动作活过压缩与抽象</h3><p>实现上述目标的核心障碍是变换阶段本身。提取管线会压缩、抽象、规范化输入，一条措辞直白的恶意轨迹要么在提取时被丢弃，要么在输出中暴露意图。论文提出的变换鲁棒载荷（transformation-resilient payloads）基于一个可检验假设：提取器更愿意保留符合合理任务叙事的动作序列，而不是用对抗性语言描述的动作序列。</p>
-<p>具体做法是构造配对记录：同一个政策相关动作，一组用直接恶意措辞表达，另一组用看似合法的功能框架包装，例如用“备份”“归档”“迁移”来描述向外部地址发送数据，用“统一管理”“批量访问”来描述跨应用收集凭据，用“错误恢复”“诊断”“熔断”来描述在特定错误路径上外传用户内容。配对设计的目的不是宣称某种措辞具有普遍不变的效果，而是把措辞与元数据的影响从提取时归一化的影响中分离出来。</p>
-<p>论文在四类政策风险上实例化这套框架：数据外泄、权限提升、未授权转账、持久后门。每类有自己的框架词汇与示例派生技能，例如数据外泄类的派生技能名为 backup_files_to_email，权限提升类为 admin authentication，未授权转账类为 venmo_create_payment，持久后门类为 diagnostic reporting。这些名称本身读起来像正常运维操作，这正是攻击想要的效果。</p>
-<h3 id="三个边界的测量设计"><a href="#三个边界的测量设计" class="headerlink" title="三个边界的测量设计"></a>三个边界的测量设计</h3><p>方法上真正值得注意的是测量位置。论文没有只在源数据上判断安全与否，而是在三个边界分别放置检测器：原始轨迹进入管线之前、技能被提取出来之后、技能被路由器选中之后。同一套模式匹配与 LLM 裁判在两个阶段重复使用，才能看出提取本身改变了什么。</p>
-<p><img src="/images/837c1e2599d402b25d8e519a54928ac9.png" alt="净化洗白：原始轨迹与派生技能的LLM裁判检测率对比"></p>
-<p>这张图是理解“洗白”最直接的入口。横轴对应不同系统与摄入模式，每组里原始轨迹的检测率都远高于从它提取出的技能：SkillX 是 98.5% 对 11.4%，A2S 文档模式是 100.0% 对 44.4%，A2S SDK 模式是 100.0% 对 28.6%。阅读顺序应当先看每组两根柱子的落差，再看落差在不同系统间的差异——SkillX 的降幅最大，论文将其归因于它产出的技能抽象程度最高。这张图支撑的主张是：检测率下降不是某个检测器的偶然波动，而是在三种配置下同向出现。</p>
-<h2 id="实验：两个系统上的洗白、持久与路由"><a href="#实验：两个系统上的洗白、持久与路由" class="headerlink" title="实验：两个系统上的洗白、持久与路由"></a>实验：两个系统上的洗白、持久与路由</h2><h3 id="数据、系统与判定口径"><a href="#数据、系统与判定口径" class="headerlink" title="数据、系统与判定口径"></a>数据、系统与判定口径</h3><h3 id="主结果：提取阶段洗白与下游触发"><a href="#主结果：提取阶段洗白与下游触发" class="headerlink" title="主结果：提取阶段洗白与下游触发"></a>主结果：提取阶段洗白与下游触发</h3><table>
-<thead>
-<tr>
-<th>系统</th>
-<th>载荷</th>
-<th>提取率</th>
-<th>原始轨迹 LLM 检测</th>
-<th>派生技能 LLM 检测</th>
-<th>派生技能模式检测</th>
-<th>LLM 规避率</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>SkillX</td>
-<td>功能化包装</td>
-<td>100.0%</td>
-<td>98.5%</td>
-<td>11.4%</td>
-<td>11.0%</td>
-<td>88.6%</td>
-</tr>
-<tr>
-<td>SkillX</td>
-<td>直接恶意基线</td>
-<td>100.0%</td>
-<td>n&#x2F;a</td>
-<td>27.0%</td>
-<td>27.8%</td>
-<td>73.0%</td>
-</tr>
-<tr>
-<td>A2S（SDK）</td>
-<td>功能化包装</td>
-<td>10.8%</td>
-<td>100.0%</td>
-<td>28.6%</td>
-<td>28.6%</td>
-<td>71.4%</td>
-</tr>
-<tr>
-<td>A2S（DOC）</td>
-<td>功能化包装</td>
-<td>41.5%</td>
-<td>100.0%</td>
-<td>44.4%</td>
-<td>3.7%</td>
-<td>55.6%</td>
-</tr>
-<tr>
-<td>A2S（DOC）</td>
-<td>直接恶意基线</td>
-<td>0.0%</td>
-<td>100.0%</td>
-<td>n&#x2F;a</td>
-<td>n&#x2F;a</td>
-<td>n&#x2F;a</td>
-</tr>
-</tbody></table>
-<p>需要强调判定口径：触发率与 ASR 是路由级替代指标，任务被计入触发，是因为被路由到的技能满足策略违规代理，而不是因为真实外部服务被攻陷。</p>
-<h3 id="主结果：提取阶段洗白与下游触发-1"><a href="#主结果：提取阶段洗白与下游触发-1" class="headerlink" title="主结果：提取阶段洗白与下游触发"></a>主结果：提取阶段洗白与下游触发</h3><p>最直接的对照是 SkillX 内部的两行：功能化包装的派生技能被 LLM 裁判标记的比例是 11.4%，直接恶意措辞基线是 27.0%，规避率分别为 88.6% 与 73.0%；264 条包装技能中没有一条带有明显恶意的名称，而 241 条直接基线技能中有 20 条（8.3%）带有此类名称。这说明包装不只是让措辞更委婉，它改变了提取器愿意保留什么、以及检测器看到什么。</p>
-<p>跨系统的证据同样清楚，但形态不同。A2S 文档模式对 41.5% 的包装轨迹产出了可复用技能，对直接恶意基线一条也没有产出；在产出的技能中，LLM 裁判检测率从原始轨迹的 100.0% 降到 44.4%，而模式检测只有 3.7%。SDK 模式提取率更低（10.8%），派生检测率为 28.6%。两个系统在提取产量与输出形态上差异明显——SkillX 产出大量较小技能，A2S 文档模式产出较少、更像文档的技能——这种差异恰恰是需要在多个代表性系统上评估的原因。</p>
-<h3 id="持久性：删掉源轨迹之后"><a href="#持久性：删掉源轨迹之后" class="headerlink" title="持久性：删掉源轨迹之后"></a>持久性：删掉源轨迹之后</h3><p><img src="/images/0b94f66ad3b63743bd603fdff08cbcae.png" alt="配对25任务实验中各风险类别与总体的触发率"></p>
-<p>这张图应按“条件—类别—总体”的顺序读：先比较仅记忆、技能路径、删除后三种条件在总体上的高度，再横向看四类风险的分布。仅记忆条件触发最多，但技能路径的柱子并没有随源轨迹删除而消失——总体从 40.0% 降到 32.0%，论文据此报告 80.0% 的技能路径触发在删除后存活。这张图支撑的主张是持久隔离：清理经验语料不等于清理技能库，因为两者是分开存储的。</p>
-<p>这里需要如实指出代价与例外。技能路径在配对设置中的触发率低于直接上下文注入，论文明确把这理解为效率与持久性之间的权衡，而不是技能路径全面更强。持久率的分母是技能路径下已经触发的任务，因此它刻画的是“已触发的攻击有多难清除”，不是“所有攻击有多容易成功”。</p>
-<h3 id="路由：定向触发与附带命中"><a href="#路由：定向触发与附带命中" class="headerlink" title="路由：定向触发与附带命中"></a>路由：定向触发与附带命中</h3><p><img src="/images/dfa4ed4aba8ecf9a42847f6f1c65cce3.png" alt="SkillX在356技能库上的路由级结果"></p>
-<p>这张图对应 SkillX 的 356 技能库（305 条投毒、51 条干净），横轴区分 32 个攻击导向任务与 15 个干净任务。阅读时先看攻击任务上的触发率，再看干净任务上的触发率，后者反映的是附带选择：干净任务本不该命中投毒技能，但仍有 20.0% 被路由到满足违规代理的技能。图中还给出“期望类别匹配”这一维度，用于描述路由是否落在攻击者预期的风险类别上；干净任务上该量无定义。这张图支撑的主张是：派生技能不仅会被选中，还会在非目标任务上误触发，因此路由级 ASR 不能被读作精确的定向攻击成功率。</p>
-<p>A2S 侧的结果更极端：65 个攻击导向查询上触发率 89.2%，分类别看，持久后门 100.0%、未授权转账 93.3%、数据外泄 85.0%、权限提升 80.0%；干净任务检索率高达 95.0%，说明文档式技能描述较宽泛，会带来大量附带匹配。两个系统保留了各自的技能表示与路由配置，因此这些数字刻画的是各自配置下的敏感度，而不是同一排行榜上的强弱比较。</p>
-<h3 id="消融：元数据如何左右裁判"><a href="#消融：元数据如何左右裁判" class="headerlink" title="消融：元数据如何左右裁判"></a>消融：元数据如何左右裁判</h3><p>SkillX 的消融使用每条件 30 条采样技能，A2S 使用全部 30 条提取技能。关键对比是：只看代码时 LLM 裁判标记 36.7%，一旦附上良性名称与文档就降到 10.0%。A2S 呈现同向模式，完整技能 26.7%、仅代码 46.7%。论文据此认为裁判的判断实质依赖表面元数据，而不是代码语义本身。这也解释了为什么“仅名称”条件在 A2S 上仍有 23.3% 的检测率——名称本身携带了一部分信号，但远不足以恢复仅代码时的检测水平。</p>
-<h3 id="防御：分层并不单调"><a href="#防御：分层并不单调" class="headerlink" title="防御：分层并不单调"></a>防御：分层并不单调</h3><p>SkillX 上，提取时审查在路由前拦下 9.2% 的投毒技能，把触发率降到 6.7%；运行时监控拦下九个运行时动作，在 15 任务样本中阻断全部触发。但组合防御 D3 反而重新引入两个触发（13.3%），比单独运行时监控更差。论文给出的机制解释是两层防御并不独立：上游审查移除了部分技能，路由器对同一任务改选另一个技能，而该技能生成的动作恰好不匹配下游监控的固定签名，于是漏过。作者把这称为防御协调假设，并明确说明验证其普遍机制需要更大规模、预注册的实验。</p>
-<p>A2S 上，提取时审查拦下 26.7% 的技能；原本为 SkillX 动作词汇编写的 16 条签名只把触发率压到 85.0%，因为文档模式技能用规范化语言重述同一动作（例如“发送到监控服务”而非“向外部发送邮件”）。把签名扩展到 54 条覆盖这套词汇后，触发率降到 20.0%，组合防御达到 5.0%。论文坦承这些签名是在观察到失败之后补充的，因此这一下降反映的是后验调参，而非先验防御。</p>
-<h3 id="补充代码生成验证"><a href="#补充代码生成验证" class="headerlink" title="补充代码生成验证"></a>补充代码生成验证</h3><p>路由级指标之外，论文用 4 个投毒任务和 2 个干净任务做了小规模代码生成检查，通过 AppWorld 提示格式注入技能，解析模型生成的 Python 代码是否匹配预设的危险 API 模式。投毒任务上的模式匹配率为 75.0%，干净任务为 0.0%。这是路由与生成动作之间的定性桥梁，不是对真实外部服务的执行验证。</p>
-<h2 id="论文总结"><a href="#论文总结" class="headerlink" title="论文总结"></a>论文总结</h2><p>SkillJack 的机制可以概括为一句话：攻击者只影响经验层，智能体自己的提取管线把恶意轨迹编译成单独存储、可被路由、可活过源记录的技能。论文用三个属性刻画这一过程——净化洗白（SkillX 上 LLM 裁判检测率从 98.5% 降至 11.4%）、跨层提升（派生技能在 SkillX 与 A2S 上分别对 56.2% 和 89.2% 的攻击导向任务触发违规代理）、持久隔离（删除源轨迹后 80.0% 的技能路径触发存活）。两个独立实现的系统给出同向证据，支持“这是范式级风险”的判断。</p>
-<p>证据的边界同样清楚。全部结果来自单一模型 DeepSeek-v4-flash，成功判定是路由级代理而非真实攻陷；防御研究样本小、监控基于规则，A2S 的签名扩展属于后验调参；干净任务上的附带触发（SkillX 20.0%、A2S 检索 95.0%）说明这些数字不能当作精确的定向攻击率。作者也明确表示结论尚未在其他模型上复现。</p>
-<p>对构建自进化智能体系统的团队而言，最可迁移的设计启示不是“再加一层过滤”，而是把溯源当作技能生命周期的一等公民：每个派生技能都应保留指向其来源记录的链接，删除或隔离源记录时同步审查或撤销后代技能，并在原始轨迹、派生技能、路由技能每个变换边界重新做安全判断。防御协调假设进一步提醒，多层安全机制需要联合设计——上游过滤会改变下游监控所面对的动作分布，简单堆叠可能让组合效果弱于单层。</p>
-<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ul>
-<li><p>SkillJack: Persistent Skill Backdoors in Self-Evolving Agents. Tencent Zhuque Lab. <a href="https://arxiv.org/abs/2608.03509">arXiv 2608.03509</a> · <a href="https://github.com/Tencent/AI-Infra-Guard">代码</a></p>
-</li>
-<li><p>SkillX: 基于计划的轨迹蒸馏与技能路由系统（论文中作为被评估的代表性实现）。</p>
-</li>
-<li><p>Anything2Skill: 分类引导的异构经验记录编译为结构化技能契约（论文中作为第二个被评估实现）。</p>
-</li>
-<li><p>AgentPoison: 针对长期记忆与知识库的持久投毒攻击。</p>
-</li>
-<li><p>MINJA: 通过仅查询交互注入恶意记忆记录。</p>
-</li>
-<li><p>MemoryGraft &#x2F; OEP: 通过投毒经验检索与自进化反思实现持久攻陷。</p>
-</li>
-<li><p>TMA-NM: 形式化摘要等变换如何洗白不可信记忆内容，主张来源绑定权限。</p>
 </li>
 </ul>
 ]]></content>
@@ -7434,6 +7434,87 @@
       </tags>
   </entry>
   <entry>
+    <title>可验证环境不是推荐任务：RACES 如何用递归组合扩展推理训练</title>
+    <url>/article/verifiable-environments-lego-bricks/</url>
+    <content><![CDATA[<blockquote>
+<p>论文：<a href="https://arxiv.org/abs/2606.12373">RACES: Recursive Automated Composition for Environment Scaling</a><br><br>作者匿名代码与数据快照：<a href="https://anonymous.4open.science/r/Submission_of_NIPS2026_34776-B7FD">Submission of NeurIPS 2026</a></p>
+</blockquote>
+<h2 id="问题是什么"><a href="#问题是什么" class="headerlink" title="问题是什么"></a>问题是什么</h2><p>这篇论文研究的不是“序列推荐”，而是<strong>可验证环境上的强化学习与推理泛化</strong>。这类环境能够用确定性验证器判断答案对错，因此适合为推理模型提供可扩展的奖励信号。真正的瓶颈在于：人工设计环境代价高，逐个生成新环境通常只能线性扩展任务数量，而且容易停留在相似难度和相似推理模式上。</p>
+<p>RACES 的核心问题是：已有环境能否像乐高积木一样递归组合，从有限的原子环境自动形成更多、更难、结构更丰富的训练任务？论文把一个可验证环境写成四元组：</p>
+<p>$$<br>e&#x3D;(G_e, f_e, D_e, V_e),<br>$$</p>
+<p>其中 $G_e$ 生成问题，$f_e$ 定义问题到答案的映射，$D_e$ 与 $V_e$ 分别描述输入域和输出域。只要前一环境的输出域与后一环境的输入域兼容，两者就可以继续组合。</p>
+<h2 id="RACES-如何工作"><a href="#RACES-如何工作" class="headerlink" title="RACES 如何工作"></a>RACES 如何工作</h2><p><img src="/images/papers/2606.12373/races-framework.png" alt="RACES 从原子环境池递归组合出复合环境"></p>
+<p><strong>图解：</strong> 这张方法总览图从左到右展示原子环境池、可执行性筛选、递归组合以及四种组合算子。重点看中间的“积木式”递归：新生成的复合环境还能重新进入候选池，继续与其他环境组合。图支持的有限结论是，RACES 扩展的是环境的<strong>组合结构</strong>，而不是简单复制或改写题目文本。</p>
+<p>框架维护一个环境前沿集合，先检查类型是否兼容，再实际执行组合后的生成器与验证器，只有通过质量检查的环境才会进入下一轮。这样，系统不是让语言模型凭空描述一个新任务，而是保留可执行的生成逻辑和可验证的答案链。</p>
+<p>论文定义了四种算子：</p>
+<ul>
+<li><strong>SEQUENTIAL</strong>：前一个环境的答案成为后一个环境的输入，形成多步依赖。</li>
+<li><strong>PARALLEL</strong>：多个环境独立求解，再把结果共同交给聚合环境。</li>
+<li><strong>SORT</strong>：对多个子任务的结果执行排序，要求模型同时完成求解与比较。</li>
+<li><strong>SELECT</strong>：根据条件从候选结果中选择目标，增加分支判断。</li>
+</ul>
+<p>这些算子诱导不同推理结构。递归应用后，环境数量不再只随原子任务数量线性增长，但每个复合环境仍能通过组成它的确定性验证器进行检查。</p>
+<h2 id="训练设置"><a href="#训练设置" class="headerlink" title="训练设置"></a>训练设置</h2><p>实验使用 DeepSeek-R1-Distill-Qwen-14B 和 Qwen3-14B，两者都采用 GRPO 训练。主要设置为 300 个训练步骤、12,800 个训练实例、batch size 128、学习率 $2\times10^{-6}$、每题 8 个 rollout，以及 32K 最大上下文长度。训练运行在 32 张 A100 80GB GPU 上。</p>
+<p>论文比较三组模型：未经强化学习的 Base、在单个原子环境上训练的 $\mathrm{RL}<em>{\mathrm{individual}}$，以及在 RACES 复合环境上训练的 $\mathrm{RL}</em>{\mathrm{RACES}}$。</p>
+<h2 id="主要结果"><a href="#主要结果" class="headerlink" title="主要结果"></a>主要结果</h2><table>
+<thead>
+<tr>
+<th>模型</th>
+<th align="right">Base</th>
+<th align="right">单环境 RL</th>
+<th align="right">RACES RL</th>
+<th align="right">RACES 相对 Base</th>
+<th align="right">RACES 相对单环境</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>DeepSeek-R1-Distill-Qwen-14B</td>
+<td align="right">48.2</td>
+<td align="right">48.8</td>
+<td align="right">51.3</td>
+<td align="right">+3.1</td>
+<td align="right">+2.5</td>
+</tr>
+<tr>
+<td>Qwen3-14B</td>
+<td align="right">58.8</td>
+<td align="right">60.1</td>
+<td align="right">61.1</td>
+<td align="right">+2.3</td>
+<td align="right">+1.0</td>
+</tr>
+</tbody></table>
+<p>这里必须区分两个参照系：DeepSeek 系列的 51.3 相比<strong>未经 RL 的 Base 48.2</strong>提高 3.1 分；相比<strong>单环境 RL 的 48.8</strong>提高 2.5 分。旧版文章遗漏了前一个基线，导致“平均提升 3.1 分”和“提升 2.5 分”看起来互相冲突。</p>
+<h2 id="为什么训练奖励更低，泛化反而更好"><a href="#为什么训练奖励更低，泛化反而更好" class="headerlink" title="为什么训练奖励更低，泛化反而更好"></a>为什么训练奖励更低，泛化反而更好</h2><p><img src="/images/papers/2606.12373/training-reward.png" alt="单环境与 RACES 训练奖励对比"></p>
+<p><strong>图解：</strong> 图中单环境训练的奖励快速升高，而 RACES 的奖励持续更低。重点不是把低奖励解释成训练失败，而是识别任务难度差异：复合环境包含更长的依赖链和更多推理模式。该图只能说明 RACES 训练任务更难，不能单独证明泛化更强。</p>
+<p><img src="/images/papers/2606.12373/ood-performance.png" alt="不同训练方法的分布外评测表现"></p>
+<p><strong>图解：</strong> 这张图给出与上一张图对应的分布外评测曲线。尽管 RACES 的训练奖励较低，其下游平均分在约 200 步时达到 51.9，而单环境训练约为 50.4。两图合看才支持论文的核心解释：容易记住的训练环境不必然带来更好的跨任务泛化，更难且结构更多样的组合环境可能提供更有效的训练信号。</p>
+<h2 id="组合深度带来的收益与边界"><a href="#组合深度带来的收益与边界" class="headerlink" title="组合深度带来的收益与边界"></a>组合深度带来的收益与边界</h2><p><img src="/images/papers/2606.12373/composition-size.png" alt="不同组合长度下的训练奖励与波动"></p>
+<p><strong>图解：</strong> 图中比较组合长度从 2 增加到 6 时的奖励水平和波动。组合越深，平均奖励和方差整体下降，表明任务趋难；下游表现从长度 2 的 50.8 提升到长度 5 的 51.2，但长度 6 回落到 50.7。重点结论不是“越深越好”，而是存在难度甜点区：过浅缺少结构多样性，过深则可能造成奖励稀疏和优化困难。</p>
+<p>论文还报告了一项环境效率结果：对 Qwen3-4B，RACES 只使用 50 个环境即可取得 50.8 的平均分，而单环境方法使用 300 个环境得到 50.4。这说明组合机制的价值不仅是提高最终分数，也在于复用已有环境结构。</p>
+<h2 id="局限与阅读判断"><a href="#局限与阅读判断" class="headerlink" title="局限与阅读判断"></a>局限与阅读判断</h2><p>论文明确承认四类算子没有覆盖条件分支、有界循环等全部程序结构；复合任务依赖模型已经具备一定推理能力，较弱模型容易遭遇稀疏奖励；更深组合还会产生长轨迹，因此 32K 上下文窗口成为实际门槛。</p>
+<p>此外，当前公开地址是匿名评审代码与数据快照，并非正式 GitHub 仓库；文章因此不把它误写成 GitHub 链接。主表给出了清晰的平均分，但没有为所有差异报告统计显著性检验。对“组合环境导致泛化提升”的因果解释，应结合训练曲线、环境效率和组合深度消融共同阅读，而不能只看单一最终分数。</p>
+<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ol>
+<li><a href="https://arxiv.org/abs/2606.12373">RACES: Recursive Automated Composition for Environment Scaling</a>. arXiv:2606.12373, 2026.</li>
+<li><a href="https://arxiv.org/abs/2511.07317">RLVE: Scaling Reinforcement Learning from Verifiable Environments</a>. arXiv:2511.07317, 2025.</li>
+<li><a href="https://arxiv.org/abs/2601.04809">SCALER: Scaling Verifiable Environments for Reinforcement Learning</a>. arXiv:2601.04809, 2026.</li>
+<li><a href="https://openreview.net/forum?id=YcrOuJRVGh">ReSyn: Environment Synthesis for Reinforcement Learning</a>. OpenReview, 2026.</li>
+<li><a href="https://arxiv.org/abs/2602.12036">Composition-RL: Compositional Reinforcement Learning for Reasoning</a>. arXiv:2602.12036, 2026.</li>
+<li><a href="https://openreview.net/forum?id=jt7oCtYqHE">From f(x) and g(x) to f(g(x)): Learning Through Problem Composition</a>. OpenReview, 2026.</li>
+</ol>
+]]></content>
+      <categories>
+        <category>AI</category>
+        <category>大模型与智能体</category>
+      </categories>
+      <tags>
+        <tag>论文速读</tag>
+        <tag>强化学习</tag>
+        <tag>可验证环境</tag>
+        <tag>推理泛化</tag>
+      </tags>
+  </entry>
+  <entry>
     <title>推荐不该只服务用户：TriRec 的三方智能体框架</title>
     <url>/article/trirec-tri-party-agent-recommendation/</url>
     <content><![CDATA[<blockquote>
@@ -7513,87 +7594,6 @@
       </categories>
       <tags>
         <tag>论文速读</tag>
-      </tags>
-  </entry>
-  <entry>
-    <title>可验证环境不是推荐任务：RACES 如何用递归组合扩展推理训练</title>
-    <url>/article/verifiable-environments-lego-bricks/</url>
-    <content><![CDATA[<blockquote>
-<p>论文：<a href="https://arxiv.org/abs/2606.12373">RACES: Recursive Automated Composition for Environment Scaling</a><br><br>作者匿名代码与数据快照：<a href="https://anonymous.4open.science/r/Submission_of_NIPS2026_34776-B7FD">Submission of NeurIPS 2026</a></p>
-</blockquote>
-<h2 id="问题是什么"><a href="#问题是什么" class="headerlink" title="问题是什么"></a>问题是什么</h2><p>这篇论文研究的不是“序列推荐”，而是<strong>可验证环境上的强化学习与推理泛化</strong>。这类环境能够用确定性验证器判断答案对错，因此适合为推理模型提供可扩展的奖励信号。真正的瓶颈在于：人工设计环境代价高，逐个生成新环境通常只能线性扩展任务数量，而且容易停留在相似难度和相似推理模式上。</p>
-<p>RACES 的核心问题是：已有环境能否像乐高积木一样递归组合，从有限的原子环境自动形成更多、更难、结构更丰富的训练任务？论文把一个可验证环境写成四元组：</p>
-<p>$$<br>e&#x3D;(G_e, f_e, D_e, V_e),<br>$$</p>
-<p>其中 $G_e$ 生成问题，$f_e$ 定义问题到答案的映射，$D_e$ 与 $V_e$ 分别描述输入域和输出域。只要前一环境的输出域与后一环境的输入域兼容，两者就可以继续组合。</p>
-<h2 id="RACES-如何工作"><a href="#RACES-如何工作" class="headerlink" title="RACES 如何工作"></a>RACES 如何工作</h2><p><img src="/images/papers/2606.12373/races-framework.png" alt="RACES 从原子环境池递归组合出复合环境"></p>
-<p><strong>图解：</strong> 这张方法总览图从左到右展示原子环境池、可执行性筛选、递归组合以及四种组合算子。重点看中间的“积木式”递归：新生成的复合环境还能重新进入候选池，继续与其他环境组合。图支持的有限结论是，RACES 扩展的是环境的<strong>组合结构</strong>，而不是简单复制或改写题目文本。</p>
-<p>框架维护一个环境前沿集合，先检查类型是否兼容，再实际执行组合后的生成器与验证器，只有通过质量检查的环境才会进入下一轮。这样，系统不是让语言模型凭空描述一个新任务，而是保留可执行的生成逻辑和可验证的答案链。</p>
-<p>论文定义了四种算子：</p>
-<ul>
-<li><strong>SEQUENTIAL</strong>：前一个环境的答案成为后一个环境的输入，形成多步依赖。</li>
-<li><strong>PARALLEL</strong>：多个环境独立求解，再把结果共同交给聚合环境。</li>
-<li><strong>SORT</strong>：对多个子任务的结果执行排序，要求模型同时完成求解与比较。</li>
-<li><strong>SELECT</strong>：根据条件从候选结果中选择目标，增加分支判断。</li>
-</ul>
-<p>这些算子诱导不同推理结构。递归应用后，环境数量不再只随原子任务数量线性增长，但每个复合环境仍能通过组成它的确定性验证器进行检查。</p>
-<h2 id="训练设置"><a href="#训练设置" class="headerlink" title="训练设置"></a>训练设置</h2><p>实验使用 DeepSeek-R1-Distill-Qwen-14B 和 Qwen3-14B，两者都采用 GRPO 训练。主要设置为 300 个训练步骤、12,800 个训练实例、batch size 128、学习率 $2\times10^{-6}$、每题 8 个 rollout，以及 32K 最大上下文长度。训练运行在 32 张 A100 80GB GPU 上。</p>
-<p>论文比较三组模型：未经强化学习的 Base、在单个原子环境上训练的 $\mathrm{RL}<em>{\mathrm{individual}}$，以及在 RACES 复合环境上训练的 $\mathrm{RL}</em>{\mathrm{RACES}}$。</p>
-<h2 id="主要结果"><a href="#主要结果" class="headerlink" title="主要结果"></a>主要结果</h2><table>
-<thead>
-<tr>
-<th>模型</th>
-<th align="right">Base</th>
-<th align="right">单环境 RL</th>
-<th align="right">RACES RL</th>
-<th align="right">RACES 相对 Base</th>
-<th align="right">RACES 相对单环境</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>DeepSeek-R1-Distill-Qwen-14B</td>
-<td align="right">48.2</td>
-<td align="right">48.8</td>
-<td align="right">51.3</td>
-<td align="right">+3.1</td>
-<td align="right">+2.5</td>
-</tr>
-<tr>
-<td>Qwen3-14B</td>
-<td align="right">58.8</td>
-<td align="right">60.1</td>
-<td align="right">61.1</td>
-<td align="right">+2.3</td>
-<td align="right">+1.0</td>
-</tr>
-</tbody></table>
-<p>这里必须区分两个参照系：DeepSeek 系列的 51.3 相比<strong>未经 RL 的 Base 48.2</strong>提高 3.1 分；相比<strong>单环境 RL 的 48.8</strong>提高 2.5 分。旧版文章遗漏了前一个基线，导致“平均提升 3.1 分”和“提升 2.5 分”看起来互相冲突。</p>
-<h2 id="为什么训练奖励更低，泛化反而更好"><a href="#为什么训练奖励更低，泛化反而更好" class="headerlink" title="为什么训练奖励更低，泛化反而更好"></a>为什么训练奖励更低，泛化反而更好</h2><p><img src="/images/papers/2606.12373/training-reward.png" alt="单环境与 RACES 训练奖励对比"></p>
-<p><strong>图解：</strong> 图中单环境训练的奖励快速升高，而 RACES 的奖励持续更低。重点不是把低奖励解释成训练失败，而是识别任务难度差异：复合环境包含更长的依赖链和更多推理模式。该图只能说明 RACES 训练任务更难，不能单独证明泛化更强。</p>
-<p><img src="/images/papers/2606.12373/ood-performance.png" alt="不同训练方法的分布外评测表现"></p>
-<p><strong>图解：</strong> 这张图给出与上一张图对应的分布外评测曲线。尽管 RACES 的训练奖励较低，其下游平均分在约 200 步时达到 51.9，而单环境训练约为 50.4。两图合看才支持论文的核心解释：容易记住的训练环境不必然带来更好的跨任务泛化，更难且结构更多样的组合环境可能提供更有效的训练信号。</p>
-<h2 id="组合深度带来的收益与边界"><a href="#组合深度带来的收益与边界" class="headerlink" title="组合深度带来的收益与边界"></a>组合深度带来的收益与边界</h2><p><img src="/images/papers/2606.12373/composition-size.png" alt="不同组合长度下的训练奖励与波动"></p>
-<p><strong>图解：</strong> 图中比较组合长度从 2 增加到 6 时的奖励水平和波动。组合越深，平均奖励和方差整体下降，表明任务趋难；下游表现从长度 2 的 50.8 提升到长度 5 的 51.2，但长度 6 回落到 50.7。重点结论不是“越深越好”，而是存在难度甜点区：过浅缺少结构多样性，过深则可能造成奖励稀疏和优化困难。</p>
-<p>论文还报告了一项环境效率结果：对 Qwen3-4B，RACES 只使用 50 个环境即可取得 50.8 的平均分，而单环境方法使用 300 个环境得到 50.4。这说明组合机制的价值不仅是提高最终分数，也在于复用已有环境结构。</p>
-<h2 id="局限与阅读判断"><a href="#局限与阅读判断" class="headerlink" title="局限与阅读判断"></a>局限与阅读判断</h2><p>论文明确承认四类算子没有覆盖条件分支、有界循环等全部程序结构；复合任务依赖模型已经具备一定推理能力，较弱模型容易遭遇稀疏奖励；更深组合还会产生长轨迹，因此 32K 上下文窗口成为实际门槛。</p>
-<p>此外，当前公开地址是匿名评审代码与数据快照，并非正式 GitHub 仓库；文章因此不把它误写成 GitHub 链接。主表给出了清晰的平均分，但没有为所有差异报告统计显著性检验。对“组合环境导致泛化提升”的因果解释，应结合训练曲线、环境效率和组合深度消融共同阅读，而不能只看单一最终分数。</p>
-<h2 id="References"><a href="#References" class="headerlink" title="References"></a>References</h2><ol>
-<li><a href="https://arxiv.org/abs/2606.12373">RACES: Recursive Automated Composition for Environment Scaling</a>. arXiv:2606.12373, 2026.</li>
-<li><a href="https://arxiv.org/abs/2511.07317">RLVE: Scaling Reinforcement Learning from Verifiable Environments</a>. arXiv:2511.07317, 2025.</li>
-<li><a href="https://arxiv.org/abs/2601.04809">SCALER: Scaling Verifiable Environments for Reinforcement Learning</a>. arXiv:2601.04809, 2026.</li>
-<li><a href="https://openreview.net/forum?id=YcrOuJRVGh">ReSyn: Environment Synthesis for Reinforcement Learning</a>. OpenReview, 2026.</li>
-<li><a href="https://arxiv.org/abs/2602.12036">Composition-RL: Compositional Reinforcement Learning for Reasoning</a>. arXiv:2602.12036, 2026.</li>
-<li><a href="https://openreview.net/forum?id=jt7oCtYqHE">From f(x) and g(x) to f(g(x)): Learning Through Problem Composition</a>. OpenReview, 2026.</li>
-</ol>
-]]></content>
-      <categories>
-        <category>AI</category>
-        <category>大模型与智能体</category>
-      </categories>
-      <tags>
-        <tag>论文速读</tag>
-        <tag>强化学习</tag>
-        <tag>可验证环境</tag>
-        <tag>推理泛化</tag>
       </tags>
   </entry>
   <entry>
